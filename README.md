@@ -41,8 +41,7 @@ python3 "scripts/e2e.py" "target/release/fast-context-mcp-rs" 0
   "mcpServers": {
     "fast-context": {
       "command": "/absolute/path/to/fast-context-mcp-rs",
-      "args": [],
-      "env": { "FC_HIDE_EXTRACT_WINDSURF_KEY_TOOL": "1" }
+      "args": []
     }
   }
 }
@@ -54,9 +53,6 @@ python3 "scripts/e2e.py" "target/release/fast-context-mcp-rs" 0
 [mcp_servers.fast-context]
 command = "/absolute/path/to/fast-context-mcp-rs"
 args = []
-
-[mcp_servers.fast-context.env]
-FC_HIDE_EXTRACT_WINDSURF_KEY_TOOL = "1"
 ```
 
 ## 搜索示例
@@ -94,7 +90,7 @@ grep keywords: checkout, discount, checkout.*discount, discount.*checkout
 | max_results | 10 | 1–30，限制返回文件数量 |
 | exclude_paths | [] | 从初始目录树排除名称或 glob 模式 |
 
-兼容工具 `extract_windsurf_key` 仅报告凭证来源和长度，不返回密钥正文。以上配置默认隐藏此工具。
+兼容工具 `extract_windsurf_key` 默认可见（`FC_HIDE_EXTRACT_WINDSURF_KEY_TOOL=0`），成功时只返回本地凭证的 `Length` 和 `Source`。它不会验证密钥有效性或修改配置。搜索仍优先使用进程环境中的 `WINDSURF_API_KEY`。
 
 ## 调优和排查
 

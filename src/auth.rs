@@ -5,8 +5,12 @@ use std::{env, path::PathBuf};
 pub async fn load() -> Result<(String, String)> {
     tokio::task::spawn_blocking(discover).await?
 }
-pub async fn load_local() -> Result<(String, String)> {
-    tokio::task::spawn_blocking(discover_local).await?
+fn status((key, source): (String, String)) -> String {
+    format!("Length: {}\nSource: {source}", key.encode_utf16().count())
+}
+
+pub async fn local_status() -> Result<String> {
+    tokio::task::spawn_blocking(|| discover_local().map(status)).await?
 }
 fn discover() -> Result<(String, String)> {
     if let Ok(k) = env::var("WINDSURF_API_KEY")
@@ -67,4 +71,13 @@ fn discover_local() -> Result<(String, String)> {
         }
     }
     bail!("Windsurf login unavailable. Set WINDSURF_API_KEY or log in to Devin.")
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn status_contains_only_length_and_source() {
+        let status = super::status(("synthetic-key".into(), "fixture".into()));
+        assert_eq!(status, "Length: 13\nSource: fixture");
+    }
 }

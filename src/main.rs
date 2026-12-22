@@ -43,9 +43,7 @@ impl ServerHandler for Server {
         let args = Value::Object(r.arguments.unwrap_or_default());
         let result = match r.name.as_ref() {
             "fast_context_search" => agent::search(args).await,
-            "extract_windsurf_key" if !hidden() => auth::load_local().await.map(|(k, path)| {
-                format!("{k}\n\nSource: {path}")
-            }),
+            "extract_windsurf_key" if !hidden() => auth::local_status().await,
             _ => return Err(ErrorData::invalid_params("Unknown tool", None)),
         };
         Ok(CallToolResult::success(vec![ContentBlock::text(

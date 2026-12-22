@@ -53,7 +53,7 @@
     },
     {
       "name": "extract_windsurf_key",
-      "description": "Extract Windsurf API Key from local installation. Auto-detects OS (macOS/Windows/Linux) and reads the API key from Windsurf's local database. Set the result as WINDSURF_API_KEY env var.",
+      "description": "Check local Devin or Windsurf credential status. Returns only Length and Source, never the key.",
       "inputSchema": {
         "type": "object",
         "properties": {},
