@@ -204,9 +204,18 @@ impl Tools {
         use std::hash::{DefaultHasher, Hash, Hasher};
         let mut hash = DefaultHasher::new();
         self.root.hash(&mut hash);
+        // Mix lightweight git state when present so large repos still invalidate on commits/staging.
+        for git_file in [".git/HEAD", ".git/index"] {
+            if let Ok(meta) = self.dir.metadata(git_file) {
+                git_file.hash(&mut hash);
+                meta.len().hash(&mut hash);
+                meta.modified().ok().hash(&mut hash);
+            }
+        }
         let mut stack = vec![PathBuf::from(".")];
-        let mut files = 0;
-        while let Some(base) = stack.pop() {
+        let mut files = 0usize;
+        let mut truncated = false;
+        'walk: while let Some(base) = stack.pop() {
             let mut entries = self
                 .dir
                 .read_dir(&base)
@@ -230,11 +239,13 @@ impl Tools {
                     meta.modified().ok().hash(&mut hash);
                     files += 1;
                     if files >= 5000 {
-                        return None;
+                        truncated = true;
+                        break 'walk;
                     }
                 }
             }
         }
+        truncated.hash(&mut hash);
         Some(hash.finish())
     }
 }

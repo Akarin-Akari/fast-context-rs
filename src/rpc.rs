@@ -1,10 +1,12 @@
-use anyhow::{Context, Result, bail, ensure};
+mod errors;
+use anyhow::{Context, Result, ensure};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use bytes::BytesMut;
+pub(crate) use errors::RemoteError;
 use fast_context_mcp_rs::*;
 use prost::Message;
 use reqwest::{Client, Response};
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::{
     env,
     sync::OnceLock,
@@ -55,7 +57,13 @@ fn client() -> Result<&'static Client> {
     if let Some(c) = HTTP.get() {
         return Ok(c);
     }
-    let c = Client::builder()
+    let c = Client::builder();
+    let c = if env::var_os("FC_TEST_BASE_URL").is_some() {
+        c.no_proxy()
+    } else {
+        c
+    };
+    let c = c
         .user_agent("connect-go/1.18.1 (go1.25.5)")
         .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(30))
@@ -63,22 +71,41 @@ fn client() -> Result<&'static Client> {
     Ok(HTTP.get_or_init(|| c))
 }
 fn post(path: &str) -> Result<reqwest::RequestBuilder> {
+    errors::check()?;
+    let host = env::var("FC_TEST_BASE_URL").unwrap_or_else(|_| HOST.to_owned());
     Ok(client()?
-        .post(format!("{HOST}/{path}"))
+        .post(format!("{host}/{path}"))
         .header("Connect-Protocol-Version", "1"))
 }
+fn should_retry_status(status: u16) -> bool {
+    status >= 500
+}
 async fn unary(path: &str, bytes: Vec<u8>, gzip: bool) -> Result<Response> {
-    let mut r = post(path)?
-        .header("Content-Type", "application/proto")
-        .header("Accept-Encoding", "gzip");
-    if gzip {
-        r = r
-            .header("Content-Encoding", "gzip")
-            .body(encode(&bytes, 1)?[5..].to_vec())
+    let payload = if gzip {
+        encode(&bytes, 1)?[5..].to_vec()
     } else {
-        r = r.body(bytes)
+        bytes
+    };
+    for attempt in 0..=2u64 {
+        let mut r = post(path)?
+            .header("Content-Type", "application/proto")
+            .header("Accept-Encoding", "gzip");
+        if gzip {
+            r = r.header("Content-Encoding", "gzip");
+        }
+        match r.body(payload.clone()).send().await {
+            Ok(response) => {
+                let status = response.status().as_u16();
+                if !should_retry_status(status) || attempt == 2 {
+                    return Ok(response);
+                }
+            }
+            Err(error) if attempt == 2 => return Err(error.into()),
+            Err(_) => {}
+        }
+        tokio::time::sleep(Duration::from_secs(attempt + 1)).await;
     }
-    Ok(r.send().await?)
+    unreachable!("unary retry loop returns on every attempt")
 }
 async fn jwt(meta: &Metadata, stale: Option<&str>) -> Result<String> {
     let mut guard = TOKEN.lock().await;
@@ -103,8 +130,10 @@ async fn jwt(meta: &Metadata, stale: Option<&str>) -> Result<String> {
     auth.jwt = None;
     let mut r = unary(AUTH, JwtRequest { metadata: auth }.encode_to_vec(), false)
         .await
-        .context("GetUserJwt")?
-        .error_for_status()?;
+        .context("GetUserJwt")?;
+    if !r.status().is_success() {
+        return Err(errors::http("GetUserJwt", r, meta).await.into());
+    }
     let mut body = vec![];
     while let Some(chunk) = r.chunk().await? {
         ensure!(body.len() + chunk.len() <= MAX, "JWT response too large");
@@ -127,7 +156,7 @@ pub fn trace(s: &str) {
         eprintln!("[fc] {s}")
     }
 }
-fn metadata(key: String) -> Result<Metadata> {
+fn metadata(key: String, versions: crate::auth::ClientVersions) -> Result<Metadata> {
     #[cfg(target_os = "macos")]
     let (release, version, host, n, model, memory) = {
         use sysctl::{Ctl, Sysctl};
@@ -173,17 +202,30 @@ fn metadata(key: String) -> Result<Metadata> {
         "windows" => ("win32", "Windows_NT"),
         _ => ("linux", "Linux"),
     };
-    let system = json!({"Os":os,"Arch":a,"Release":release,"Version":version,"Machine":a,"Nodename":host,"Sysname":name,"ProductVersion":""});
+    let q = |s: &str| serde_json::to_string(s).unwrap_or_else(|_| "\"\"".into());
+    let system = format!(
+        r#"{{"Os":{},"Arch":{},"Release":{},"Version":{},"Machine":{},"Nodename":{},"Sysname":{},"ProductVersion":""}}"#,
+        q(os),
+        q(a),
+        q(&release),
+        q(&version),
+        q(a),
+        q(&host),
+        q(name),
+    );
 
-    let cpu = json!({"NumSockets":1,"NumCores":n,"NumThreads":n,"VendorID":"","Family":"0","Model":"0","ModelName":model,"Memory":memory});
+    let cpu = format!(
+        r#"{{"NumSockets":1,"NumCores":{n},"NumThreads":{n},"VendorID":"","Family":"0","Model":"0","ModelName":{},"Memory":{memory}}}"#,
+        q(&model),
+    );
     Ok(Metadata {
         app: "windsurf".into(),
-        version: env::var("WS_APP_VER").unwrap_or("1.48.2".into()),
+        version: versions.app_ver,
         key,
         language: "en".into(),
-        system: Some(system.to_string()),
-        ls_version: env::var("WS_LS_VER").unwrap_or("1.9544.35".into()),
-        cpu: Some(cpu.to_string()),
+        system: Some(system),
+        ls_version: versions.ls_ver,
+        cpu: Some(cpu),
         client: "windsurf".into(),
         jwt: None,
         flags: vec![0, 1],
@@ -203,27 +245,30 @@ impl AuthRetry {
     }
 }
 
-// Replace both fields together. A concurrent request may already have
-// obtained a fresh token for the same account.
+// Replace key, versions, and JWT together when credentials refresh.
 async fn refresh(meta: &mut Metadata) -> Result<()> {
-    let (key, _) = crate::auth::load().await?;
+    errors::check()?;
+    let creds = crate::auth::reload().await?;
     let stale = meta.jwt.take();
-    meta.key = key;
+    meta.key = creds.key;
+    meta.version = creds.versions.app_ver;
+    meta.ls_version = creds.versions.ls_ver;
     meta.jwt = Some(jwt(meta, stale.as_deref()).await?);
     trace("authentication refreshed");
     Ok(())
 }
 
 pub async fn login() -> Result<Metadata> {
-    let (key, _) = crate::auth::load().await?;
-    let mut meta = tokio::task::spawn_blocking(move || metadata(key)).await??;
+    errors::check()?;
+    let creds = crate::auth::load().await?;
+    let mut meta =
+        tokio::task::spawn_blocking(move || metadata(creds.key, creds.versions)).await??;
     let mut retry = AuthRetry::default();
     match jwt(&meta, None).await {
         Ok(token) => meta.jwt = Some(token),
         Err(e)
-            if e.downcast_ref::<reqwest::Error>()
-                .and_then(|e| e.status())
-                .is_some_and(|s| retry.take(s.as_u16())) =>
+            if e.downcast_ref::<RemoteError>()
+                .is_some_and(|e| retry.take(e.status)) =>
         {
             refresh(&mut meta).await?
         }
@@ -249,15 +294,33 @@ pub async fn login() -> Result<Metadata> {
             break;
         };
         match r.status().as_u16() {
-            429 => bail!("RATE_LIMITED"),
             code if retry.take(code) => refresh(&mut meta).await?,
-            401 | 403 => bail!("AUTH_ERROR: rate check rejected after credential reload"),
+            401 | 403 | 429 => {
+                return Err(errors::http("CheckUserMessageRateLimit", r, &meta)
+                    .await
+                    .into());
+            }
             _ => break,
         }
     }
     Ok(meta)
 }
-async fn parse(mut r: Response) -> Result<String> {
+fn append_text(text: &mut String, data: &[u8]) {
+    let parts = strings(data);
+    let mut chunk = parts.concat();
+    // Some responses wrap the marker in an unknown protobuf field.
+    if parts.is_empty()
+        || (!chunk.contains("[TOOL_CALLS]") && data.windows(12).any(|w| w == b"[TOOL_CALLS]"))
+    {
+        chunk = String::from_utf8_lossy(data).into_owned();
+    }
+    chunk.retain(|c| c != '\u{fffd}');
+    text.push_str(&chunk);
+}
+
+async fn parse(mut r: Response, meta: &Metadata) -> Result<String> {
+    let wait = errors::retry_after(&r);
+    let status = r.status().as_u16();
     let mut buf = BytesMut::new();
     let mut text = String::new();
     let mut size = 0;
@@ -269,17 +332,12 @@ async fn parse(mut r: Response) -> Result<String> {
             if let Ok(v) = serde_json::from_slice::<Value>(&data)
                 && let Some(err) = v.get("error")
             {
-                bail!("Connect error: {}", err["code"])
+                return Err(errors::remote("GetDevstralStream", status, err, wait, meta).into());
             }
             if flag & 2 != 0 || flag == 128 {
                 continue;
             }
-            let parts = strings(&data);
-            if parts.is_empty() {
-                text.push_str(&String::from_utf8_lossy(&data))
-            } else {
-                text.extend(parts)
-            }
+            append_text(&mut text, &data);
         }
     }
     ensure!(buf.is_empty(), "truncated Connect frame");
@@ -288,9 +346,9 @@ async fn parse(mut r: Response) -> Result<String> {
 pub async fn stream(req: &mut StreamRequest, ms: u64) -> Result<String> {
     let mut retry = AuthRetry::default();
     let mut attempt = 0;
+    let id = Uuid::new_v4().simple().to_string();
+    let span = Uuid::new_v4().simple().to_string();
     loop {
-        let id = Uuid::new_v4().simple().to_string();
-        let span = Uuid::new_v4().simple().to_string();
         let baggage = format!(
             "sentry-release=language-server-windsurf@{},sentry-environment=stable,sentry-sampled=false,sentry-trace_id={id},sentry-public_key=b813f73488da69eedec534dba1029111",
             req.metadata.ls_version
@@ -308,20 +366,18 @@ pub async fn stream(req: &mut StreamRequest, ms: u64) -> Result<String> {
             .send()
             .await;
         match r {
-            Ok(resp) if resp.status().is_success() => return parse(resp).await,
+            Ok(resp) if resp.status().is_success() => return parse(resp, &req.metadata).await,
             Ok(resp) if retry.take(resp.status().as_u16()) => {
                 refresh(&mut req.metadata).await?;
                 continue;
             }
-            Ok(resp)
-                if retry.used
-                    || attempt == 2
-                    || (resp.status().is_client_error() && resp.status() != 429) =>
-            {
-                bail!("GetDevstralStream HTTP {}", resp.status())
+            Ok(resp) if retry.used || attempt == 2 || !should_retry_status(resp.status().as_u16()) => {
+                return Err(errors::http("GetDevstralStream", resp, &req.metadata)
+                    .await
+                    .into());
             }
             Err(e) if retry.used || attempt == 2 => return Err(e.into()),
-            _ => tokio::time::sleep(Duration::from_millis(500 << attempt)).await,
+            _ => tokio::time::sleep(Duration::from_secs(attempt + 1)).await,
         }
         attempt += 1;
     }
@@ -363,8 +419,9 @@ mod live_tests {
         if env::var("FC_LIVE_JWT_TEST").as_deref() != Ok("1") {
             return Ok(());
         }
-        let (key, _) = crate::auth::load().await?;
-        let meta = metadata(key)?;
+        errors::check()?;
+        let creds = crate::auth::load().await?;
+        let meta = metadata(creds.key, creds.versions)?;
         *TOKEN.lock().await = Some((meta.key.clone(), "placeholder".into(), now() + 59));
         let (one, two) = tokio::try_join!(jwt(&meta, None), jwt(&meta, None))?;
         ensure!(
@@ -395,4 +452,36 @@ mod retry_tests {
             assert!(!AuthRetry::default().take(code));
         }
     }
+
+    #[test]
+    fn does_not_retry_429_and_only_retries_5xx() {
+        assert!(!should_retry_status(429));
+        assert!(!should_retry_status(401));
+        assert!(!should_retry_status(403));
+        assert!(!should_retry_status(413));
+        assert!(should_retry_status(500));
+        assert!(should_retry_status(502));
+        assert!(should_retry_status(503));
+    }
+
+    #[test]
+    fn metadata_preserves_json_field_order() {
+        let meta = metadata("test-key".into(), crate::auth::ClientVersions::default()).unwrap();
+        let sys = meta.system.unwrap();
+        let cpu = meta.cpu.unwrap();
+        assert!(sys.starts_with(r#"{"Os":"#));
+        assert!(sys.contains(r#","Arch":"#));
+        assert!(cpu.starts_with(r#"{"NumSockets":1,"NumCores":"#));
+    }
+}
+
+#[test]
+fn fragmented_marker_and_mixed_wire_data() {
+    let mut text = String::new();
+    append_text(&mut text, b"\x0a\x06[TOOL_");
+    append_text(&mut text, b"\x0a\x06CALLS]");
+    assert_eq!(text, "[TOOL_CALLS]");
+    text.clear();
+    append_text(&mut text, b"\x0a\x03old\xff[TOOL_CALLS]answer[ARGS]{}");
+    assert!(text.contains("[TOOL_CALLS]answer[ARGS]{}") && !text.contains('\u{fffd}'));
 }

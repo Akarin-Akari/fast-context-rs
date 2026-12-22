@@ -1,0 +1,111 @@
+{
+  "calls": [
+    [
+      "plan[TOOL_CALLS]restricted_exec[ARGS]{\"command1\":{\"type\":\"rg\",\"pattern\":\"EventHandler\",\"path\":\"/codebase\",exclude\":[],}}",
+      [
+        "plan",
+        "restricted_exec",
+        {
+          "command1": {
+            "type": "rg",
+            "pattern": "EventHandler",
+            "path": "/codebase",
+            "exclude": []
+          }
+        }
+      ]
+    ],
+    [
+      "[TOOL_CALLS]restricted_exec[ARGS]{command1:{type:\"rg\",pattern:\"dispatch\",path:\"/codebase\"}}",
+      [
+        "",
+        "restricted_exec",
+        {
+          "command1": {
+            "type": "rg",
+            "pattern": "dispatch",
+            "path": "/codebase"
+          }
+        }
+      ]
+    ],
+    [
+      "[TOOL_CALLS]restricted_exec[ARGS]{\"command1\":{\"type\":\"readfile\",\"file\":\"/codebase/orchestrator.py\",\"start_line\":4,\"end_line\":9}",
+      [
+        "",
+        "restricted_exec",
+        {
+          "command1": {
+            "type": "readfile",
+            "file": "/codebase/orchestrator.py",
+            "start_line": 4,
+            "end_line": 9
+          }
+        }
+      ]
+    ],
+    [
+      "[TOOL_CALLS]restricted_exec[ARGS]{\"command1\":{\"type\":\"rg\",\"pattern\":\"EventType\",\"path\":\"/codebase\"}, \"command2\":{",
+      [
+        "",
+        "restricted_exec",
+        {
+          "command1": {
+            "type": "rg",
+            "pattern": "EventType",
+            "path": "/codebase"
+          }
+        }
+      ]
+    ],
+    [
+      "[TOOL_CALLS]restricted_exec[ARGS]{\"command1\":{\"type\":\"readfile\",\"file\":\"/codebase/orchestrator.py\",\"start_line\":4,\"end_line\":9",
+      [
+        "",
+        "restricted_exec",
+        {
+          "command1": {
+            "type": "readfile",
+            "file": "/codebase/orchestrator.py",
+            "start_line": 4,
+            "end_line": 9
+          }
+        }
+      ]
+    ]
+  ],
+  "raw": [
+    [
+      "\"type\":\"readfile\",\"file\":\"/codebase/orchestrator.py\",\"start_line\":4,\"end_line\":9, \"pattern\":\"PROTONET_LOG\"",
+      [
+        [
+          "orchestrator.py",
+          [
+            [
+              4,
+              9
+            ]
+          ]
+        ]
+      ],
+      [
+        "PROTONET_LOG"
+      ]
+    ],
+    [
+      "See /codebase/orchestrator.py; /codebase/orchestrator.py",
+      [
+        [
+          "orchestrator.py",
+          []
+        ]
+      ],
+      []
+    ],
+    [
+      "\"file\":\"/codebase/../../etc/passwd\"",
+      [],
+      []
+    ]
+  ]
+}

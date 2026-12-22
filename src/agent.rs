@@ -1,3 +1,5 @@
+mod evidence;
+mod repair;
 use crate::rpc;
 use anyhow::{Context, Result, ensure};
 use fast_context_mcp_rs::*;
@@ -46,15 +48,7 @@ fn parse(text: &str) -> Option<(&str, &str, Value)> {
     let (thinking, call) = text.split_once("[TOOL_CALLS]")?;
     let (name, raw) = call.split_once("[ARGS]")?;
     let raw = raw.trim_start();
-    let args = serde_json::Deserializer::from_str(raw)
-        .into_iter::<Value>()
-        .next()?
-        .ok()
-        .or_else(|| {
-            let end = raw.rfind('}')?;
-            let cleaned = raw[..=end].replace(",}", "}").replace(",]", "]");
-            serde_json::from_str(&cleaned).ok()
-        })?;
+    let args = repair::arguments(name.trim(), raw)?;
     Some((thinking.trim(), name.trim(), args))
 }
 fn format_files(t: &Tools, xml: &str, max: u64) -> String {
@@ -75,6 +69,9 @@ fn format_files(t: &Tools, xml: &str, max: u64) -> String {
             break;
         }
     }
+    render(rows)
+}
+fn render(rows: Vec<String>) -> String {
     let n = rows.len();
     if n == 0 {
         return "No relevant files found.".into();
@@ -97,11 +94,45 @@ fn perf(stage: &str, start: Instant) {
 pub async fn search(a: Value) -> Result<String> {
     let start = Instant::now();
     let budget = Duration::from_millis(env_num("FC_TOTAL_TIMEOUT_MS", 90000, 1000, 600000));
-    let result = tokio::time::timeout(budget, search_inner(a, start, budget)).await;
+    let result = tokio::time::timeout(
+        budget,
+        search_inner(a, start, budget, rpc::login(), rpc::stream),
+    )
+    .await;
     perf("total", start);
-    result.context("search time budget exhausted")?
+    result
+        .context("TIMEOUT: search time budget exhausted")?
+        .map_err(diagnostic)
 }
-async fn search_inner(a: Value, start: Instant, budget: Duration) -> Result<String> {
+fn diagnostic(err: anyhow::Error) -> anyhow::Error {
+    let message = format!("{err:#}");
+    let (code, hint) = if let Some(remote) = err.downcast_ref::<rpc::RemoteError>() {
+        remote.diagnostic()
+    } else if message.contains("response too large") {
+        (
+            "PAYLOAD_TOO_LARGE",
+            "Reduce tree_depth or narrow project_path.",
+        )
+    } else if err
+        .downcast_ref::<reqwest::Error>()
+        .is_some_and(|e| e.is_timeout())
+    {
+        ("TIMEOUT", "Reduce max_turns or narrow project_path.")
+    } else if err.downcast_ref::<reqwest::Error>().is_some() {
+        ("NETWORK_ERROR", "Check connectivity to Windsurf.")
+    } else {
+        return err;
+    };
+    anyhow::anyhow!("{message}\n\n[diagnostic] error_type={code}\n[hint] {hint}")
+}
+
+async fn search_inner(
+    a: Value,
+    start: Instant,
+    budget: Duration,
+    login: impl Future<Output = Result<Metadata>>,
+    mut stream: impl AsyncFnMut(&mut StreamRequest, u64) -> Result<String>,
+) -> Result<String> {
     let query = a["query"].as_str().context("query required")?;
     let turns = num(&a, "max_turns", env_num("FC_MAX_TURNS", 3, 1, 5), 5)?;
     let max = num(&a, "max_results", 10, 30)?;
@@ -122,6 +153,14 @@ async fn search_inner(a: Value, start: Instant, budget: Duration) -> Result<Stri
         "" => env::current_dir()?,
         s => PathBuf::from(s),
     };
+    let exclude_note = if exclude.is_empty() {
+        String::new()
+    } else {
+        format!(", exclude_paths=[{}]", exclude.join(", "))
+    };
+    let mut normalized_exclude = exclude.clone();
+    normalized_exclude.sort();
+    normalized_exclude.dedup();
     let enabled = crate::cache::enabled();
     let (tools, map, d, stamp) = tokio::task::spawn_blocking(move || -> Result<_> {
         let timer = Instant::now();
@@ -134,7 +173,21 @@ async fn search_inner(a: Value, start: Instant, budget: Duration) -> Result<Stri
         Ok((t, map, d, stamp))
     })
     .await??;
-    let key = stamp.map(|s| (s, a.to_string()));
+    let key = stamp.map(|s| {
+        (
+            s,
+            serde_json::json!([
+                query,
+                turns,
+                max,
+                depth,
+                commands,
+                normalized_exclude,
+                env::var("WS_MODEL").ok()
+            ])
+            .to_string(),
+        )
+    });
     if let Some(k) = &key
         && let Some(hit) = crate::cache::lookup(k)
     {
@@ -150,23 +203,24 @@ async fn search_inner(a: Value, start: Instant, budget: Duration) -> Result<Stri
     );
     let timer = Instant::now();
     let mut req = StreamRequest {
-        metadata: rpc::login().await?,
+        metadata: login.await?,
         messages: vec![message(5, prompt), message(1, user)],
         tools: definitions(commands),
     };
     perf("login", timer);
     let mut patterns = Vec::<String>::new();
     let mut answer = String::new();
+    let mut evidence = evidence::Evidence::default();
     let mut rounds = 0;
     let mut extra = 0;
     let mut retried_empty = false;
     while rounds <= turns {
         let timer = Instant::now();
-        let text = match rpc::stream(&mut req,timeout).await {
-            Err(e) if req.messages.len()>4 && (e.to_string().contains("413") || e.downcast_ref::<reqwest::Error>().is_some_and(|r|r.is_timeout()))=>{
+        let text = match stream(&mut req,timeout).await {
+            Err(e) if req.messages.len()>4 && (e.downcast_ref::<rpc::RemoteError>().is_some_and(|e| e.status==413) || e.downcast_ref::<reqwest::Error>().is_some_and(|r|r.is_timeout()))=>{
                 let end=req.messages.len()-2;
                 req.messages.splice(2..end,[message(1,"[Prior search rounds omitted to reduce payload. Provide your best answer based on available context.]".into())]);
-                rpc::stream(&mut req,timeout).await?
+                stream(&mut req,timeout).await?
             },
             other=>other?
         }.replace("</s>", "");
@@ -212,7 +266,9 @@ async fn search_inner(a: Value, start: Instant, budget: Duration) -> Result<Stri
         rpc::trace(&format!("restricted_exec: {valid} commands"));
         let id = Uuid::new_v4().to_string();
         let timer = Instant::now();
-        let results = tools.batch(&args).await;
+        let results = tools
+            .batch_observed(&args, |cmd, text| evidence.record(cmd, text))
+            .await;
         perf("local_batch", timer);
         req.messages.push(ChatMessage {
             call: Some(ToolCall {
@@ -243,12 +299,30 @@ async fn search_inner(a: Value, start: Instant, budget: Duration) -> Result<Stri
                 .push(message(1, include_str!("../assets/final.txt").into()))
         }
     }
-    let mut out = tokio::task::spawn_blocking(move || format_files(&tools, &answer, max)).await?;
+    let (mut out, mut patterns, salvaged) = tokio::task::spawn_blocking(move || {
+        let normal = format_files(&tools, &answer, max);
+        if !normal.starts_with("Found ")
+            && let Some(recovered) = evidence.recover(&tools, &answer, &mut patterns, max)
+        {
+            return (recovered, patterns, true);
+        }
+        (normal, patterns, false)
+    })
+    .await?;
+    patterns.retain(|p| p.encode_utf16().count() >= 3);
     if !patterns.is_empty() {
+        if out == "No relevant files found." {
+            out = "No files found.".into();
+        }
         out.push_str(&format!("\n\ngrep keywords: {}", patterns.join(", ")))
     }
-    out.push_str(&format!("\n\n[config] tree_depth={d}, tree_size={kb}KB, max_turns={turns}, max_results={max}, timeout_ms={timeout}"));
-    if let Some(key) = key
+    out.push_str(&format!("\n\n[config] tree_depth={d}, tree_size={kb}KB, max_turns={turns}, max_results={max}, timeout_ms={timeout}{exclude_note}"));
+    if salvaged {
+        out.push_str(", salvaged_response=true");
+        rpc::trace("salvaged response");
+    }
+    if !salvaged
+        && let Some(key) = key
         && out.starts_with("Found ")
     {
         crate::cache::insert(key, out.clone())
@@ -286,5 +360,77 @@ mod tests {
         );
         assert!(s.contains("a.rs (L1-2)"));
         assert!(!s.contains("private"));
+    }
+}
+
+#[test]
+fn node_response_repair() {
+    let data: Value = serde_json::from_str(include_str!("../tests/fixtures/repair.json")).unwrap();
+    for row in data["calls"].as_array().unwrap() {
+        let actual = parse(row[0].as_str().unwrap());
+        assert_eq!(serde_json::json!(actual), row[1], "{}", row[0]);
+    }
+}
+
+#[cfg(test)]
+mod replay {
+    use super::*;
+    use serde_json::json;
+
+    async fn run(last: &str, query: &str) -> String {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(
+            root.path().join("orchestrator.py"),
+            "EventHandler\norchestrator.dispatching\n",
+        )
+        .unwrap();
+        std::fs::write(root.path().join("other.py"), "pass").unwrap();
+        let mut replies = vec![
+            last,
+            r#"[TOOL_CALLS]restricted_exec[ARGS]{command1:{type:"rg",pattern:"EventHandler",path:"/codebase",},command2:{type:"rg",pattern:"dispatch",path:"/codebase"}}"#,
+        ];
+        let result = search_inner(
+            json!({"query":query,"project_path":root.path(),"max_turns":1}),
+            Instant::now(),
+            Duration::from_secs(90),
+            async { Ok(Metadata::default()) },
+            async |req: &mut StreamRequest, _: u64| {
+                if replies.len() == 1 {
+                    assert!(
+                        req.messages[3]
+                            .content
+                            .contains("/codebase/orchestrator.py:2:")
+                    );
+                    assert_eq!(req.messages[4].content, include_str!("../assets/final.txt"));
+                }
+                Ok(replies.pop().unwrap().to_owned())
+            },
+        )
+        .await
+        .unwrap();
+        assert!(replies.is_empty());
+        result
+    }
+
+    #[tokio::test]
+    async fn dispatch_replay() {
+        let q = "How does the orchestrator dispatch incoming events to the right handler?";
+        for bad in [
+            "",
+            "unstructured",
+            r#"[TOOL_CALLS]answer[ARGS]{"answer":""}"#,
+            r#"[TOOL_CALLS]restricted_exec[ARGS]{"command1":{"type":"ls","path":"/codebase"}}"#,
+        ] {
+            let out = run(bad, q).await;
+            assert!(
+                out.contains("orchestrator.py (L1-1, L2-2)")
+                    && out.contains("salvaged_response=true"),
+                "{out}"
+            );
+            assert!(!out.contains("other.py"));
+        }
+        let ok=run(r#"[TOOL_CALLS]answer[ARGS]{"answer":"<file path='/codebase/other.py'><range>1-1</range></file>"}"#,q).await;
+        assert!(ok.contains("other.py (L1-1)") && !ok.contains("salvaged_response"));
+        assert!(!ok.contains("orchestrator.py"));
     }
 }

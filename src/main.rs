@@ -106,9 +106,7 @@ fn run_extract_key() -> anyhow::Result<()> {
             "Administrator privileges are required for 'extract-key'. Please re-run from an elevated (Run as Administrator) terminal."
         );
         #[cfg(not(windows))]
-        anyhow::bail!(
-            "Root privileges are required for 'extract-key'. Please re-run with sudo."
-        );
+        anyhow::bail!("Root privileges are required for 'extract-key'. Please re-run with sudo.");
     }
     let (key, source) = auth::discover_local()?;
     eprintln!("Source: {source}");
@@ -151,9 +149,18 @@ mod tests {
 
     #[test]
     fn parse_cli_variants() {
-        assert!(matches!(parse_cli(Vec::<&str>::new()), Ok(CliCommand::Serve)));
-        assert!(matches!(parse_cli(["extract-key"]), Ok(CliCommand::ExtractKey)));
-        assert!(matches!(parse_cli(["--extract-key"]), Ok(CliCommand::ExtractKey)));
+        assert!(matches!(
+            parse_cli(Vec::<&str>::new()),
+            Ok(CliCommand::Serve)
+        ));
+        assert!(matches!(
+            parse_cli(["extract-key"]),
+            Ok(CliCommand::ExtractKey)
+        ));
+        assert!(matches!(
+            parse_cli(["--extract-key"]),
+            Ok(CliCommand::ExtractKey)
+        ));
         assert!(matches!(parse_cli(["--help"]), Ok(CliCommand::Help)));
         assert!(parse_cli(["--unknown"]).is_err());
         assert!(parse_cli(["extract-key", "extra"]).is_err());

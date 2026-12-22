@@ -153,6 +153,13 @@ impl Tools {
         .unwrap_or_else(|_| "Error: tool execution failed".into())
     }
     pub async fn batch(&self, args: &Value) -> String {
+        self.batch_observed(args, |_, _| {}).await
+    }
+    pub async fn batch_observed(
+        &self,
+        args: &Value,
+        mut observe: impl FnMut(&Value, &str),
+    ) -> String {
         let Some(obj) = args.as_object() else {
             return "Error: missing or invalid tool args".into();
         };
@@ -171,6 +178,7 @@ impl Tools {
             let output = job
                 .await
                 .unwrap_or_else(|_| "Error: tool execution failed".into());
+            observe(&obj[k], &output);
             result.push_str(&format!("<{k}_result>\n{output}\n</{k}_result>"));
         }
         result
