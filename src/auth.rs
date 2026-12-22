@@ -5,12 +5,18 @@ use std::{env, path::PathBuf};
 pub async fn load() -> Result<(String, String)> {
     tokio::task::spawn_blocking(discover).await?
 }
+pub async fn load_local() -> Result<(String, String)> {
+    tokio::task::spawn_blocking(discover_local).await?
+}
 fn discover() -> Result<(String, String)> {
     if let Ok(k) = env::var("WINDSURF_API_KEY")
         && !k.is_empty()
     {
         return Ok((k, "WINDSURF_API_KEY".into()));
     }
+    discover_local()
+}
+fn discover_local() -> Result<(String, String)> {
     let home = env::home_dir().unwrap_or_default();
     if cfg!(target_os = "linux") {
         let path = home.join(".local/share/devin/credentials.toml");
