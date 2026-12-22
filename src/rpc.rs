@@ -90,6 +90,13 @@ async fn jwt(meta: &Metadata, stale: Option<&str>) -> Result<String> {
         trace("jwt cache hit");
         return Ok(token.clone());
     }
+    if stale.is_some()
+        && guard
+            .as_ref()
+            .is_some_and(|(_, t, _)| Some(t.as_str()) == stale)
+    {
+        *guard = None;
+    }
     let mut auth = meta.clone();
     auth.system = None;
     auth.cpu = None;
@@ -182,25 +189,70 @@ fn metadata(key: String) -> Result<Metadata> {
         flags: vec![0, 1],
     })
 }
+#[derive(Default)]
+struct AuthRetry {
+    used: bool,
+}
+impl AuthRetry {
+    fn take(&mut self, status: u16) -> bool {
+        if self.used || !matches!(status, 401 | 403) {
+            return false;
+        }
+        self.used = true;
+        true
+    }
+}
+
+// Replace both fields together. A concurrent request may already have
+// obtained a fresh token for the same account.
+async fn refresh(meta: &mut Metadata) -> Result<()> {
+    let (key, _) = crate::auth::load().await?;
+    let stale = meta.jwt.take();
+    meta.key = key;
+    meta.jwt = Some(jwt(meta, stale.as_deref()).await?);
+    trace("authentication refreshed");
+    Ok(())
+}
+
 pub async fn login() -> Result<Metadata> {
     let (key, _) = crate::auth::load().await?;
     let mut meta = tokio::task::spawn_blocking(move || metadata(key)).await??;
-    meta.jwt = Some(jwt(&meta, None).await?);
-    let req = RateRequest {
-        metadata: meta.clone(),
-        model: env::var("WS_MODEL").unwrap_or("MODEL_SWE_1_6_FAST".into()),
-    };
-    if let Ok(r) = unary(
-        &format!("{API}/CheckUserMessageRateLimit"),
-        req.encode_to_vec(),
-        true,
-    )
-    .await
-    {
+    let mut retry = AuthRetry::default();
+    match jwt(&meta, None).await {
+        Ok(token) => meta.jwt = Some(token),
+        Err(e)
+            if e.downcast_ref::<reqwest::Error>()
+                .and_then(|e| e.status())
+                .is_some_and(|s| retry.take(s.as_u16())) =>
+        {
+            refresh(&mut meta).await?
+        }
+        Err(e) => return Err(e),
+    }
+    let mut retry = AuthRetry::default();
+    loop {
+        let req = RateRequest {
+            metadata: meta.clone(),
+            model: env::var("WS_MODEL").unwrap_or("MODEL_SWE_1_6_FAST".into()),
+        };
+        let Ok(r) = unary(
+            &format!("{API}/CheckUserMessageRateLimit"),
+            req.encode_to_vec(),
+            true,
+        )
+        .await
+        else {
+            ensure!(
+                !retry.used,
+                "rate check failed after authentication refresh"
+            );
+            break;
+        };
         match r.status().as_u16() {
             429 => bail!("RATE_LIMITED"),
-            401 | 403 => meta.jwt = Some(jwt(&meta, meta.jwt.as_deref()).await?),
-            _ => (),
+            code if retry.take(code) => refresh(&mut meta).await?,
+            401 | 403 => bail!("AUTH_ERROR: rate check rejected after credential reload"),
+            _ => break,
         }
     }
     Ok(meta)
@@ -234,7 +286,9 @@ async fn parse(mut r: Response) -> Result<String> {
     Ok(text)
 }
 pub async fn stream(req: &mut StreamRequest, ms: u64) -> Result<String> {
-    for attempt in 0..=2 {
+    let mut retry = AuthRetry::default();
+    let mut attempt = 0;
+    loop {
         let id = Uuid::new_v4().simple().to_string();
         let span = Uuid::new_v4().simple().to_string();
         let baggage = format!(
@@ -255,20 +309,22 @@ pub async fn stream(req: &mut StreamRequest, ms: u64) -> Result<String> {
             .await;
         match r {
             Ok(resp) if resp.status().is_success() => return parse(resp).await,
-            Ok(resp) if matches!(resp.status().as_u16(), 401 | 403) && attempt == 0 => {
-                req.metadata.jwt = Some(jwt(&req.metadata, req.metadata.jwt.as_deref()).await?);
+            Ok(resp) if retry.take(resp.status().as_u16()) => {
+                refresh(&mut req.metadata).await?;
                 continue;
             }
             Ok(resp)
-                if attempt == 2 || (resp.status().is_client_error() && resp.status() != 429) =>
+                if retry.used
+                    || attempt == 2
+                    || (resp.status().is_client_error() && resp.status() != 429) =>
             {
                 bail!("GetDevstralStream HTTP {}", resp.status())
             }
-            Err(e) if attempt == 2 => return Err(e.into()),
+            Err(e) if retry.used || attempt == 2 => return Err(e.into()),
             _ => tokio::time::sleep(Duration::from_millis(500 << attempt)).await,
         }
+        attempt += 1;
     }
-    bail!("stream retries exhausted")
 }
 #[cfg(test)]
 mod tests {
@@ -320,5 +376,23 @@ mod live_tests {
             "unexpected JWT expiration"
         );
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod retry_tests {
+    use super::*;
+    #[test]
+    fn only_retry_auth_once() {
+        for code in [401, 403] {
+            let mut retry = AuthRetry::default();
+            assert!(!retry.take(500));
+            assert!(retry.take(code));
+            assert!(!retry.take(401));
+            assert!(!retry.take(403));
+        }
+        for code in [200, 400, 404, 429, 500] {
+            assert!(!AuthRetry::default().take(code));
+        }
     }
 }
