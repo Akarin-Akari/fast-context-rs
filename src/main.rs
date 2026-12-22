@@ -52,12 +52,110 @@ impl ServerHandler for Server {
         .into())
     }
 }
+enum CliCommand {
+    Serve,
+    ExtractKey,
+    Help,
+}
+
+fn parse_cli<I, S>(args: I) -> anyhow::Result<CliCommand>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
+    let mut iter = args.into_iter();
+    let Some(first) = iter.next() else {
+        return Ok(CliCommand::Serve);
+    };
+    if iter.next().is_some() {
+        anyhow::bail!("unexpected extra arguments. Run with --help for usage.");
+    }
+    match first.as_ref() {
+        "extract-key" | "--extract-key" => Ok(CliCommand::ExtractKey),
+        "-h" | "--help" | "help" => Ok(CliCommand::Help),
+        other => anyhow::bail!("unknown argument '{other}'. Run with --help for usage."),
+    }
+}
+
+#[cfg(windows)]
+fn is_elevated() -> bool {
+    #[link(name = "shell32")]
+    unsafe extern "system" {
+        fn IsUserAnAdmin() -> i32;
+    }
+    unsafe { IsUserAnAdmin() != 0 }
+}
+
+#[cfg(unix)]
+fn is_elevated() -> bool {
+    unsafe extern "C" {
+        fn geteuid() -> u32;
+    }
+    unsafe { geteuid() == 0 }
+}
+
+#[cfg(not(any(windows, unix)))]
+fn is_elevated() -> bool {
+    false
+}
+
+fn run_extract_key() -> anyhow::Result<()> {
+    if !is_elevated() {
+        #[cfg(windows)]
+        anyhow::bail!(
+            "Administrator privileges are required for 'extract-key'. Please re-run from an elevated (Run as Administrator) terminal."
+        );
+        #[cfg(not(windows))]
+        anyhow::bail!(
+            "Root privileges are required for 'extract-key'. Please re-run with sudo."
+        );
+    }
+    let (key, source) = auth::discover_local()?;
+    eprintln!("Source: {source}");
+    println!("{key}");
+    Ok(())
+}
+
+fn print_help() {
+    println!(
+        "fast-context-mcp-rs\n\n\
+         USAGE:\n  \
+           fast-context-mcp-rs               Start the MCP stdio server (default)\n  \
+           fast-context-mcp-rs extract-key   Print local Windsurf/Devin API key (requires Administrator/root)\n  \
+           fast-context-mcp-rs --help        Show this help message"
+    );
+}
+
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> anyhow::Result<()> {
-    Server
-        .serve(rmcp::transport::stdio_pipes())
-        .await?
-        .waiting()
-        .await?;
-    Ok(())
+    match parse_cli(std::env::args().skip(1))? {
+        CliCommand::Serve => {
+            Server
+                .serve(rmcp::transport::stdio_pipes())
+                .await?
+                .waiting()
+                .await?;
+            Ok(())
+        }
+        CliCommand::ExtractKey => run_extract_key(),
+        CliCommand::Help => {
+            print_help();
+            Ok(())
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_cli_variants() {
+        assert!(matches!(parse_cli(Vec::<&str>::new()), Ok(CliCommand::Serve)));
+        assert!(matches!(parse_cli(["extract-key"]), Ok(CliCommand::ExtractKey)));
+        assert!(matches!(parse_cli(["--extract-key"]), Ok(CliCommand::ExtractKey)));
+        assert!(matches!(parse_cli(["--help"]), Ok(CliCommand::Help)));
+        assert!(parse_cli(["--unknown"]).is_err());
+        assert!(parse_cli(["extract-key", "extra"]).is_err());
+    }
 }

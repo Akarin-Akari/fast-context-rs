@@ -20,7 +20,7 @@ fn discover() -> Result<(String, String)> {
     }
     discover_local()
 }
-fn discover_local() -> Result<(String, String)> {
+pub fn discover_local() -> Result<(String, String)> {
     let home = env::home_dir().unwrap_or_default();
     if cfg!(target_os = "linux") {
         let path = home.join(".local/share/devin/credentials.toml");

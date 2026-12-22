@@ -92,6 +92,16 @@ grep keywords: checkout, discount, checkout.*discount, discount.*checkout
 
 兼容工具 `extract_windsurf_key` 默认可见（`FC_HIDE_EXTRACT_WINDSURF_KEY_TOOL=0`），成功时只返回本地凭证的 `Length` 和 `Source`。它不会验证密钥有效性或修改配置。搜索仍优先使用进程环境中的 `WINDSURF_API_KEY`。
 
+若需要在本地终端手动提取明文密钥，可使用独立的特权 CLI 子命令（不会通过 MCP 暴露给大模型）：
+
+```sh
+# Windows（以管理员身份运行终端）
+fast-context-mcp-rs.exe extract-key
+
+# macOS / Linux
+sudo fast-context-mcp-rs extract-key
+```
+
 ## 调优和排查
 
 | 环境变量 | 默认值 | 作用 |
