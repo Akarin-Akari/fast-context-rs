@@ -1,0 +1,401 @@
+{
+  "files": {
+    "src/a.rs": "One\r\nfind 猫\nfind 好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好好\n",
+    "src/b.txt": "find\n",
+    ".hidden": "find",
+    "ignored.rs": "find",
+    ".gitignore": "ignored.rs\n",
+    "many": "find\nfind\nfind\nfind\nfind\nfind\nfind\nfind\nfind\nfind\nfind\nfind\nfind\nfind\nfind\nfind\nfind\nfind\nfind\nfind\nfind\nfind\nfind\nfind\nfind\nfind\nfind\nfind\nfind\nfind\nfind\nfind\nfind\nfind\nfind\nfind\nfind\nfind\nfind\nfind\nfind\nfind\nfind\nfind\nfind\nfind\nfind\nfind\nfind\nfind\nfind\nfind\nfind\nfind\nfind\nfind\nfind\nfind\nfind\nfind\nfind\nfind\nfind\nfind\nfind\n",
+    "empty": "",
+    "huge": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "unicode": "猫🐈猫🐈猫🐈猫🐈猫🐈猫🐈猫🐈猫🐈猫🐈猫🐈猫🐈猫🐈猫🐈猫🐈猫🐈猫🐈猫🐈猫🐈猫🐈猫🐈猫🐈猫🐈猫🐈猫🐈猫🐈猫🐈猫🐈猫🐈猫🐈猫🐈猫🐈猫🐈猫🐈猫🐈猫🐈猫🐈猫🐈猫🐈猫🐈猫🐈猫🐈猫🐈猫🐈猫🐈猫🐈猫🐈猫🐈猫🐈猫🐈猫🐈猫🐈猫🐈猫🐈猫🐈猫🐈猫🐈猫🐈猫🐈猫🐈猫🐈猫🐈猫🐈猫🐈猫🐈猫🐈猫🐈猫🐈猫🐈猫🐈猫🐈猫🐈猫🐈猫🐈猫🐈猫🐈猫🐈猫🐈猫🐈猫🐈猫🐈猫🐈猫🐈猫🐈猫🐈猫🐈猫🐈猫🐈猫🐈猫🐈猫🐈猫🐈猫🐈猫🐈猫🐈猫🐈猫🐈猫🐈猫🐈猫🐈猫🐈猫🐈猫🐈猫🐈猫🐈猫🐈猫🐈猫🐈猫🐈猫🐈猫🐈",
+    "src/binary": "\u0000find\n",
+    "bulk/000": "",
+    "bulk/001": "",
+    "bulk/002": "",
+    "bulk/003": "",
+    "bulk/004": "",
+    "bulk/005": "",
+    "bulk/006": "",
+    "bulk/007": "",
+    "bulk/008": "",
+    "bulk/009": "",
+    "bulk/010": "",
+    "bulk/011": "",
+    "bulk/012": "",
+    "bulk/013": "",
+    "bulk/014": "",
+    "bulk/015": "",
+    "bulk/016": "",
+    "bulk/017": "",
+    "bulk/018": "",
+    "bulk/019": "",
+    "bulk/020": "",
+    "bulk/021": "",
+    "bulk/022": "",
+    "bulk/023": "",
+    "bulk/024": "",
+    "bulk/025": "",
+    "bulk/026": "",
+    "bulk/027": "",
+    "bulk/028": "",
+    "bulk/029": "",
+    "bulk/030": "",
+    "bulk/031": "",
+    "bulk/032": "",
+    "bulk/033": "",
+    "bulk/034": "",
+    "bulk/035": "",
+    "bulk/036": "",
+    "bulk/037": "",
+    "bulk/038": "",
+    "bulk/039": "",
+    "bulk/040": "",
+    "bulk/041": "",
+    "bulk/042": "",
+    "bulk/043": "",
+    "bulk/044": "",
+    "bulk/045": "",
+    "bulk/046": "",
+    "bulk/047": "",
+    "bulk/048": "",
+    "bulk/049": "",
+    "bulk/050": "",
+    "bulk/051": "",
+    "bulk/052": "",
+    "bulk/053": "",
+    "bulk/054": "",
+    "bulk/055": "",
+    "bulk/056": "",
+    "bulk/057": "",
+    "bulk/058": "",
+    "bulk/059": "",
+    "bulk/060": "",
+    "bulk/061": "",
+    "bulk/062": "",
+    "bulk/063": "",
+    "bulk/064": "",
+    "bulk/065": "",
+    "bulk/066": "",
+    "bulk/067": "",
+    "bulk/068": "",
+    "bulk/069": "",
+    "bulk/070": "",
+    "bulk/071": "",
+    "bulk/072": "",
+    "bulk/073": "",
+    "bulk/074": "",
+    "bulk/075": "",
+    "bulk/076": "",
+    "bulk/077": "",
+    "bulk/078": "",
+    "bulk/079": "",
+    "bulk/080": "",
+    "bulk/081": "",
+    "bulk/082": "",
+    "bulk/083": "",
+    "bulk/084": "",
+    "bulk/085": "",
+    "bulk/086": "",
+    "bulk/087": "",
+    "bulk/088": "",
+    "bulk/089": "",
+    "bulk/090": "",
+    "bulk/091": "",
+    "bulk/092": "",
+    "bulk/093": "",
+    "bulk/094": "",
+    "bulk/095": "",
+    "bulk/096": "",
+    "bulk/097": "",
+    "bulk/098": "",
+    "bulk/099": "",
+    "bulk/100": "",
+    "bulk/101": "",
+    "bulk/102": "",
+    "bulk/103": "",
+    "bulk/104": ""
+  },
+  "cases": [
+    [
+      {
+        "type": "rg",
+        "path": "/codebase",
+        "pattern": "find",
+        "include": [
+          "*.rs"
+        ],
+        "exclude": [
+          "ignored.rs"
+        ]
+      },
+      "/codebase/src/a.rs:2:\n/codebase/src/a.rs:3:\n"
+    ],
+    [
+      {
+        "type": "rg",
+        "path": "/codebase",
+        "pattern": "(?i)one",
+        "include": [
+          "*.rs"
+        ],
+        "exclude": [
+          "ignored.rs"
+        ]
+      },
+      "/codebase/src/a.rs:1:\n"
+    ],
+    [
+      {
+        "type": "rg",
+        "path": "/codebase",
+        "pattern": "absent",
+        "include": [
+          "*.rs"
+        ],
+        "exclude": [
+          "ignored.rs"
+        ]
+      },
+      "(no matches)"
+    ],
+    [
+      {
+        "type": "rg",
+        "path": "/codebase",
+        "pattern": "^find .*",
+        "include": [
+          "*.rs"
+        ],
+        "exclude": [
+          "ignored.rs"
+        ]
+      },
+      "/codebase/src/a.rs:2:\n/codebase/src/a.rs:3:\n"
+    ],
+    [
+      {
+        "type": "rg",
+        "path": "src",
+        "pattern": "猫"
+      },
+      "/codebase/src/a.rs:2:\n"
+    ],
+    [
+      {
+        "type": "rg",
+        "path": "many",
+        "pattern": "find"
+      },
+      "1:find\n2:find\n3:find\n... (lines truncated) ..."
+    ],
+    [
+      {
+        "type": "rg",
+        "path": "/codebase",
+        "pattern": "find",
+        "exclude": [
+          "many",
+          "*.txt"
+        ]
+      },
+      "/codebase/src/a.rs:2:\n/codebase/src/a.rs:3:\n"
+    ],
+    [
+      {
+        "type": "readfile",
+        "path": "/codebase",
+        "file": "src/a.rs"
+      },
+      "1:One\r\n2:find 猫\n3:find 好好好好好好好好好好好好好好\n... (lines truncated) ..."
+    ],
+    [
+      {
+        "type": "readfile",
+        "path": "/codebase",
+        "file": "many"
+      },
+      "1:find\n2:find\n3:find\n... (lines truncated) ..."
+    ],
+    [
+      {
+        "type": "readfile",
+        "path": "/codebase",
+        "file": "huge"
+      },
+      "1:xxxxxxxxxxxxxxxxxxx"
+    ],
+    [
+      {
+        "type": "readfile",
+        "path": "/codebase",
+        "file": "unicode"
+      },
+      "1:猫🐈猫🐈猫🐈猫🐈猫🐈猫🐈猫"
+    ],
+    [
+      {
+        "type": "readfile",
+        "path": "/codebase",
+        "file": "empty"
+      },
+      "1:"
+    ],
+    [
+      {
+        "type": "readfile",
+        "path": "/codebase",
+        "file": "missing"
+      },
+      "Error: file not found: missing"
+    ],
+    [
+      {
+        "type": "readfile",
+        "path": "/codebase",
+        "file": "../escape"
+      },
+      "Error: path outside codebase: ../escape"
+    ],
+    [
+      {
+        "type": "readfile",
+        "path": "/codebase",
+        "file": "/etc/passwd"
+      },
+      "Error: path outside codebase: /etc/passwd"
+    ],
+    [
+      {
+        "type": "readfile",
+        "path": "/codebase",
+        "file": "/codebase/../bad"
+      },
+      "Error: path outside codebase: /codebase/../bad"
+    ],
+    [
+      {
+        "type": "readfile",
+        "path": "/codebase",
+        "file": "src/a.rs",
+        "start_line": 2,
+        "end_line": 3
+      },
+      "2:find 猫\n3:find 好好好好好好好好好好好好好好"
+    ],
+    [
+      {
+        "type": "tree",
+        "path": "/codebase",
+        "levels": 1
+      },
+      "/codebase\n├── bulk\n├── empty\n... (lines truncated) ..."
+    ],
+    [
+      {
+        "type": "tree",
+        "path": "/codebase",
+        "levels": 2
+      },
+      "/codebase\n├── bulk\n│   ├── 000\n... (lines truncated) ..."
+    ],
+    [
+      {
+        "type": "tree",
+        "path": "/codebase/src"
+      },
+      "/codebase/src\n├── a.rs\n├── b.txt\n... (lines truncated) ..."
+    ],
+    [
+      {
+        "type": "ls",
+        "path": "/codebase",
+        "all": true
+      },
+      ".git\n.gitignore\n.hidden\n... (lines truncated) ..."
+    ],
+    [
+      {
+        "type": "ls",
+        "path": "bulk"
+      },
+      "000\n001\n002\n... (lines truncated) ..."
+    ],
+    [
+      {
+        "type": "ls",
+        "path": "src",
+        "long_format": true
+      },
+      "total 3\n-rwxr-xr-x  1 user  s\n-rwxr-xr-x  1 user  s\n... (lines truncated) ..."
+    ],
+    [
+      {
+        "type": "glob",
+        "path": "/codebase",
+        "pattern": "*.rs"
+      },
+      "/codebase/ignored.rs"
+    ],
+    [
+      {
+        "type": "glob",
+        "path": "/codebase",
+        "pattern": "**/*.rs"
+      },
+      "/codebase/ignored.rs\n/codebase/src/a.rs"
+    ],
+    [
+      {
+        "type": "glob",
+        "path": "/codebase",
+        "pattern": "**/a.?s"
+      },
+      "/codebase/src/a.rs"
+    ],
+    [
+      {
+        "type": "glob",
+        "path": "/codebase",
+        "pattern": "**"
+      },
+      "/codebase/.git\n/codebase/.gitignore\n/codebase/.hidden\n/codebase/bulk\n/codebase/bulk/000\n/codebase/bulk/001\n/codebase/bulk/002\n/codebase/bulk/003\n/codebase/bulk/004\n/codebase/bulk/005\n/codebase/bulk/006\n/codebase/bulk/007\n/codebase/bulk/008\n/codebase/bulk/009\n/codebase/bulk/010\n/codebase/bulk/011\n/codebase/bulk/012\n/codebase/bulk/013\n/codebase/bulk/014\n/codebase/bulk/015\n/codebase/bulk/016\n/codebase/bulk/017\n/codebase/bulk/018\n/codebase/bulk/019\n/codebase/bulk/020\n/codebase/bulk/021\n/codebase/bulk/022\n/codebase/bulk/023\n/codebase/bulk/024\n/codebase/bulk/025\n/codebase/bulk/026\n/codebase/bulk/027\n/codebase/bulk/028\n/codebase/bulk/029\n/codebase/bulk/030\n/codebase/bulk/031\n/codebase/bulk/032\n/codebase/bulk/033\n/codebase/bulk/034\n/codebase/bulk/035\n/codebase/bulk/036\n/codebase/bulk/037\n/codebase/bulk/038\n/codebase/bulk/039\n/codebase/bulk/040\n/codebase/bulk/041\n/codebase/bulk/042\n/codebase/bulk/043\n/codebase/bulk/044\n/codebase/bulk/045\n/codebase/bulk/046\n/codebase/bulk/047\n/codebase/bulk/048\n/codebase/bulk/049\n/codebase/bulk/050\n/codebase/bulk/051\n/codebase/bulk/052\n/codebase/bulk/053\n/codebase/bulk/054\n/codebase/bulk/055\n/codebase/bulk/056\n/codebase/bulk/057\n/codebase/bulk/058\n/codebase/bulk/059\n/codebase/bulk/060\n/codebase/bulk/061\n/codebase/bulk/062\n/codebase/bulk/063\n/codebase/bulk/064\n/codebase/bulk/065\n/codebase/bulk/066\n/codebase/bulk/067\n/codebase/bulk/068\n/codebase/bulk/069\n/codebase/bulk/070\n/codebase/bulk/071\n/codebase/bulk/072\n/codebase/bulk/073\n/codebase/bulk/074\n/codebase/bulk/075\n/codebase/bulk/076\n/codebase/bulk/077\n/codebase/bulk/078\n/codebase/bulk/079\n/codebase/bulk/080\n/codebase/bulk/081\n/codebase/bulk/082\n/codebase/bulk/083\n/codebase/bulk/084\n/codebase/bulk/085\n/codebase/bulk/086\n/codebase/bulk/087\n/codebase/bulk/088\n/codebase/bulk/089\n/codebase/bulk/090\n/codebase/bulk/091\n/codebase/bulk/092\n/codebase/bulk/093\n/codebase/bulk/094\n/codebase/bulk/095"
+    ],
+    [
+      {
+        "type": "glob",
+        "path": "/codebase",
+        "pattern": "*"
+      },
+      "/codebase/.git\n/codebase/.gitignore\n/codebase/.hidden\n/codebase/bulk\n/codebase/empty\n/codebase/huge\n/codebase/ignored.rs\n/codebase/many\n/codebase/src\n/codebase/unicode"
+    ],
+    [
+      {
+        "type": "glob",
+        "path": "/codebase",
+        "pattern": "nope"
+      },
+      "(no matches)"
+    ],
+    [
+      {
+        "type": "glob",
+        "path": "/codebase",
+        "pattern": "*",
+        "type_filter": "directory"
+      },
+      "/codebase/.git\n/codebase/bulk\n/codebase/src"
+    ]
+  ],
+  "batch": {
+    "command2": {
+      "type": "ls",
+      "path": "src"
+    },
+    "command10": {
+      "type": "readfile",
+      "file": "empty"
+    }
+  },
+  "output": "<command10_result>\n1:\n</command10_result><command2_result>\na.rs\nb.txt\nbinary\n</command2_result>"
+}

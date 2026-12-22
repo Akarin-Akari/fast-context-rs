@@ -1,0 +1,146 @@
+# fast-context-rs
+
+用自然语言定位代码。向 MCP 客户端提问「结账时在哪里计算折扣？」，服务会返回相关文件、行号范围和可继续搜索的关键词。
+
+本项目是 [SammySnake-d/fast-context-mcp](https://github.com/SammySnake-d/fast-context-mcp) 的非官方 Rust 移植版，基于上游 [v1.3.2 对应的源码快照 39d2560](https://github.com/SammySnake-d/fast-context-mcp/tree/39d2560d241a1aac167f6bbbc4660edcf231dc59)。协议、提示词、工具定义和兼容性测试的参考实现均来自该项目。感谢原作者和贡献者。保留上游 [MIT 许可证](LICENSE)。
+
+## 运行方式
+
+- **单文件部署**。编译后只需 `fast-context-mcp-rs`，运行时无需 Node.js、外部 `rg` 或单独安装 SQLite。
+- **按需初始化**。先通过 stdio 完成 MCP 握手，首次检索时再读取登录状态、建立 HTTP 客户端并获取 JWT。
+- **进程内搜索**。使用 Rust 原生库执行 `rg`、`readfile`、`tree`、`ls` 和 `glob`，文件操作交给 Tokio 阻塞线程池。工具仅在本次请求指定的项目根目录内读取。
+
+> **数据边界**：搜索依赖 Windsurf 云端服务。查询、目录树、系统信息及工具读取的代码片段会发送至后端。只对获准使用云端服务的项目启用。请指定最小必要的项目根目录。`exclude_paths` 仅过滤初始目录树，不能用作访问控制。
+
+## 快速开始
+
+使用支持 Rust 2024 edition 的近期稳定版 Rust 和系统编译工具链。当前已在 macOS Apple Silicon 上验证。
+
+```sh
+git clone "https://github.com/Akarin-Akari/fast-context-rs.git"
+cd "fast-context-rs"
+cargo build --release --locked
+```
+
+可执行文件位于 `target/release/fast-context-mcp-rs`。直接运行时，它会等待客户端从标准输入发送 JSON-RPC 请求。可用 Python 3 做一次无需登录的握手检查。
+
+```sh
+python3 "scripts/e2e.py" "target/release/fast-context-mcp-rs" 0
+```
+
+实际检索优先读取进程环境变量 `WINDSURF_API_KEY`。未设置时尝试读取本机 Devin 或 Windsurf 登录状态。若希望跟随本地客户端切换账号，请移除启动环境中遗留的旧密钥。请勿将密钥提交到仓库。
+
+## 配置 MCP 客户端
+
+把下面的路径换成可执行文件的绝对路径。已有其他服务时只合并 `fast-context` 条目。配置生效后重新连接 MCP。
+
+**Claude Code、Antigravity 和使用 mcpServers 的客户端**
+
+```json
+{
+  "mcpServers": {
+    "fast-context": {
+      "command": "/absolute/path/to/fast-context-mcp-rs",
+      "args": [],
+      "env": { "FC_HIDE_EXTRACT_WINDSURF_KEY_TOOL": "1" }
+    }
+  }
+}
+```
+
+**Codex · config.toml**
+
+```toml
+[mcp_servers.fast-context]
+command = "/absolute/path/to/fast-context-mcp-rs"
+args = []
+
+[mcp_servers.fast-context.env]
+FC_HIDE_EXTRACT_WINDSURF_KEY_TOOL = "1"
+```
+
+## 搜索示例
+
+在仓库内使用 [示例项目](tests/demo) 调用 `fast_context_search`。将 `project_path` 换成本机示例目录的绝对路径。
+
+```json
+{
+  "query": "Where is the checkout price discount calculated?",
+  "project_path": "/absolute/path/to/fast-context-rs/tests/demo",
+  "tree_depth": 3,
+  "max_turns": 2,
+  "max_results": 5,
+  "exclude_paths": ["target", "node_modules"]
+}
+```
+
+一次实际返回的节选，路径已简化。云端结果可能随查询和模型变化。
+
+```text
+Found 2 relevant files.
+
+  [1/2] …/src/lib.rs (L1-4)
+  [2/2] …/src/billing.rs (L1-3)
+
+grep keywords: checkout, discount, checkout.*discount, discount.*checkout
+```
+
+| 参数 | 默认值 | 用途 |
+| --- | --- | --- |
+| query | 必填 | 描述要定位的行为或问题 |
+| project_path | 进程工作目录 | 推荐明确指定项目绝对路径 |
+| tree_depth | 3 | 1–6，大型仓库可先尝试 1–2 |
+| max_turns | 3 | 1–5，多轮搜索会增加耗时和服务用量 |
+| max_results | 10 | 1–30，限制返回文件数量 |
+| exclude_paths | [] | 从初始目录树排除名称或 glob 模式 |
+
+兼容工具 `extract_windsurf_key` 仅报告凭证来源和长度，不返回密钥正文。以上配置默认隐藏此工具。
+
+## 调优和排查
+
+| 环境变量 | 默认值 | 作用 |
+| --- | --- | --- |
+| FC_MAX_TURNS / FC_MAX_COMMANDS | 3 / 8 | 默认搜索轮数和每轮声明的命令数 |
+| FC_TIMEOUT_MS | 30000 | 单轮流式 RPC 超时参数，重试可能增加总耗时 |
+| FC_RESULT_MAX_LINES / FC_LINE_MAX_CHARS | 50 / 250 | 常规工具输出的行数和每行长度限制 |
+| FC_CACHE_TTL_MS / FC_CACHE_MAX_ENTRIES | 300000 / 200 | 进程内查询缓存有效期和条目上限 |
+| FC_CACHE_DISABLED | 0 | 设为 1 跳过查询缓存，保留 JWT 缓存 |
+| FC_TRACE | 0 | 设为 1 将调用阶段和命令数输出到 stderr |
+| FC_HIDE_EXTRACT_WINDSURF_KEY_TOOL | 0 | 设为 1 隐藏凭证状态工具 |
+
+查询缓存只采样前 5,000 个普通文件的路径、修改时间和大小。大型仓库疑似返回旧结果时可关闭缓存。递归搜索与 glob 跳过符号链接，多文件匹配顺序可能与上游并行 ripgrep 不同。后端协议可能变动，版本相关覆盖项见 [RPC 实现](src/rpc.rs)。
+
+## 测试与性能
+
+```sh
+cargo test --locked
+cargo clippy --locked --all-targets -- -D warnings
+cargo fmt --check
+python3 "scripts/bench.py" "target/release/fast-context-mcp-rs" 60
+```
+
+基准脚本分别启动 1、4、8 个并发客户端，每个样本新建服务进程。输出依次为并发数、计时起点、样本数、P50、P95、P99、最大耗时（毫秒）及达到或超过 5 ms 的次数。计时起点 `launch` 表示开始创建进程，`write` 表示开始写入握手请求。
+
+在一台 Apple Silicon Mac 上，8 并发的 480 次握手从写入请求到完整响应的 P50 为 2.244 ms，P95 为 2.995 ms。单进程组首次运行曾耗时约 281 ms。系统缓存和调度会影响结果，5 ms 是优化目标。
+
+下面的可选测试会向真实服务发送示例代码或发起认证，可能消耗服务配额。
+
+```sh
+FC_TRACE=1 FC_CACHE_DISABLED=1 python3 "scripts/e2e.py" "target/release/fast-context-mcp-rs" 2
+FC_LIVE_JWT_TEST=1 cargo test --bin fast-context-mcp-rs live_refresh -- --ignored
+```
+
+### 复现上游兼容性测试
+
+默认测试读取仓库自带的固定样本，使用模拟凭证。重新生成样本需要 Node.js、位于同级目录的原版 `fast-context-mcp` 及其 npm 依赖。先确认上游源码可信，生成脚本会执行其中的函数。仅原版采样需要调用其附带的 ripgrep。
+
+```sh
+node "tests/node-reference.mjs"
+TZ=UTC node "tests/node-tools.mjs"
+TZ=UTC FC_RESULT_MAX_LINES=3 FC_LINE_MAX_CHARS=21 node "tests/node-tools.mjs" "tests/fixtures/short.json"
+cargo test --locked --test compat -- --include-ignored
+node "tests/node-reference.mjs" "target/rust-frame.bin"
+cargo test --locked --test tools
+```
+
+Protobuf 与未压缩帧逐字节对照。gzip 帧由两端交叉解码，比较解压后的内容。
