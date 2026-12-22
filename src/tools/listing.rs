@@ -4,11 +4,15 @@ use globset::GlobBuilder;
 
 impl Tools {
     pub(super) fn names(&self, p: &Path, all: bool) -> io::Result<Vec<String>> {
+        if self.prune && p.ends_with(".git") {
+            return Ok(Vec::new());
+        }
         let mut names = self
             .dir
             .read_dir(p)?
             .filter_map(|e| e.ok()?.file_name().into_string().ok())
             .filter(|s| all || !s.starts_with('.'))
+            .filter(|name| !self.excluded(&p.join(name)))
             .collect::<Vec<_>>();
         names.sort_by(|a, b| a.encode_utf16().cmp(b.encode_utf16()));
         Ok(names)
@@ -126,77 +130,111 @@ impl Tools {
             .then(|| self.root.join(p))
     }
     pub fn repo_map(&self, depth: u64, exclude: &[String]) -> io::Result<(String, u64)> {
-        let filters = exclude
-            .iter()
-            .filter_map(|p| globset::Glob::new(p).ok().map(|g| g.compile_matcher()))
-            .collect::<Vec<_>>();
-        for limit in (1..=depth).rev() {
-            let mut text = String::from("/codebase");
-            let mut stack = vec![(PathBuf::from("."), String::new(), 0, true)];
-            while let Some((path, mut prefix, n, last)) = stack.pop() {
-                if n > 0 {
-                    text.push_str(&format!(
-                        "\n{prefix}{}{}",
-                        if last { "└── " } else { "├── " },
-                        path.file_name().unwrap().to_string_lossy()
-                    ));
-                    if text.len() > 250 * 1024 {
-                        break;
-                    }
-                    prefix.push_str(if last { "    " } else { "│   " });
+        let scoped = self.clone().with_exclusions(exclude);
+        let mut text = String::from("/codebase");
+        scoped.map_level(Path::new("."), depth, "", 64 * 1024, &mut text)?;
+        Ok((text, depth))
+    }
+
+    // Reserve space for siblings so a wide first subtree cannot consume the map.
+    fn map_level(
+        &self,
+        base: &Path,
+        depth: u64,
+        prefix: &str,
+        end: usize,
+        out: &mut String,
+    ) -> io::Result<()> {
+        if depth == 0 {
+            return Ok(());
+        }
+        let names = self.names(base, false)?;
+        let count = names.len();
+        for (i, name) in names.into_iter().enumerate() {
+            let remaining = count - i;
+            let room = end.saturating_sub(out.len());
+            if room < 512 && remaining > 1 {
+                let note = format!("\n{prefix}└── … ({remaining} more)");
+                if note.len() <= room {
+                    out.push_str(&note);
                 }
-                if n >= limit || !self.dir.symlink_metadata(&path)?.is_dir() {
-                    continue;
-                }
-                for (i, name) in self
-                    .names(&path, false)?
-                    .into_iter()
-                    .rev()
-                    .filter(|name| {
-                        !filters.iter().any(|g| {
-                            g.is_match(name)
-                                || g.is_match(path.join(name).strip_prefix(".").unwrap())
-                        })
-                    })
-                    .enumerate()
-                {
-                    stack.push((path.join(name), prefix.clone(), n + 1, i == 0))
-                }
+                break;
             }
-            if text.len() <= 250 * 1024 || limit == 1 {
-                return Ok((text, limit));
+            let mut path = base.join(&name);
+            let mut label = name;
+            let dir = self.dir.symlink_metadata(&path).is_ok_and(|m| m.is_dir());
+            // Bound additional reads, even for artificially deep single-child trees.
+            for _ in 0..12 {
+                if !dir || label.len() > 384 {
+                    break;
+                }
+                let Ok(children) = self.names(&path, false) else {
+                    break;
+                };
+                let [child] = children.as_slice() else { break };
+                let next = path.join(child);
+                if !self.dir.symlink_metadata(&next).is_ok_and(|m| m.is_dir()) {
+                    break;
+                }
+                path = next;
+                label.push('/');
+                label.push_str(child);
+            }
+            let last = remaining == 1;
+            let line = format!("\n{prefix}{}{label}", if last { "└── " } else { "├── " });
+            if line.len() > room {
+                break;
+            }
+            out.push_str(&line);
+            if dir && depth > 1 {
+                let share = (end - out.len()) / remaining;
+                if share > 64 {
+                    let pad = format!("{prefix}{}", if last { "    " } else { "│   " });
+                    self.map_level(&path, depth - 1, &pad, out.len() + share, out)?;
+                }
             }
         }
-        Ok(("/codebase".to_owned(), 1))
+        Ok(())
     }
 }
 
 impl Tools {
     // Keep cache invalidation bounded and never follow directory links.
-    pub fn fingerprint(&self) -> u64 {
+    pub fn fingerprint(&self) -> Option<u64> {
         use std::hash::{DefaultHasher, Hash, Hasher};
         let mut hash = DefaultHasher::new();
         self.root.hash(&mut hash);
         let mut stack = vec![PathBuf::from(".")];
         let mut files = 0;
-        while let Some(path) = stack.pop() {
-            let Ok(meta) = self.dir.symlink_metadata(&path) else {
-                continue;
-            };
-            if meta.is_dir() {
-                if let Ok(entries) = self.names(&path, true) {
-                    stack.extend(entries.into_iter().rev().map(|name| path.join(name)));
+        while let Some(base) = stack.pop() {
+            let mut entries = self
+                .dir
+                .read_dir(&base)
+                .ok()?
+                .collect::<Result<Vec<_>, _>>()
+                .ok()?;
+            entries.sort_by_cached_key(|entry| entry.file_name());
+            for entry in entries {
+                let name = entry.file_name();
+                let path = base.join(&name);
+                if (self.prune && name == ".git") || self.excluded(&path) {
+                    continue;
                 }
-            } else if meta.is_file() {
-                path.hash(&mut hash);
-                meta.len().hash(&mut hash);
-                meta.modified().ok().hash(&mut hash);
-                files += 1;
-                if files >= 5000 {
-                    break;
+                // Use the parent handle for metadata instead of reopening every ancestor.
+                let meta = entry.metadata().ok()?;
+                if meta.is_dir() {
+                    stack.push(path);
+                } else if meta.is_file() {
+                    path.hash(&mut hash);
+                    meta.len().hash(&mut hash);
+                    meta.modified().ok().hash(&mut hash);
+                    files += 1;
+                    if files >= 5000 {
+                        return None;
+                    }
                 }
             }
         }
-        hash.finish()
+        Some(hash.finish())
     }
 }

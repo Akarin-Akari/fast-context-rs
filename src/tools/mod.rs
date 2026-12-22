@@ -14,6 +14,8 @@ pub struct Tools {
     dir: Arc<Dir>,
     lines: usize,
     chars: usize,
+    filters: Arc<Vec<globset::GlobMatcher>>,
+    prune: bool,
 }
 fn limit(key: &str, default: usize, min: usize, max: usize) -> usize {
     std::env::var(key)
@@ -36,10 +38,48 @@ impl Tools {
         let dir = Arc::new(Dir::open_ambient_dir(&root, cap_std::ambient_authority())?);
         Ok(Self {
             root,
+            filters: Arc::default(),
+            prune: std::env::var("FC_INCLUDE_GENERATED").as_deref() != Ok("1"),
             dir,
             lines: limit("FC_RESULT_MAX_LINES", 50, 1, 500),
             chars: limit("FC_LINE_MAX_CHARS", 250, 20, 10000),
         })
+    }
+    pub fn with_exclusions(mut self, patterns: &[String]) -> Self {
+        let filters = Arc::make_mut(&mut self.filters);
+        filters.extend(patterns.iter().filter_map(|p| {
+            globset::Glob::new(p.trim_end_matches('/'))
+                .ok()
+                .map(|g| g.compile_matcher())
+        }));
+        self
+    }
+    fn excluded(&self, path: &Path) -> bool {
+        let Some(name) = path.file_name() else {
+            return false;
+        };
+        let rel = path.strip_prefix(".").unwrap_or(path);
+        if self
+            .filters
+            .iter()
+            .any(|g| g.is_match(name) || g.is_match(rel))
+        {
+            return true;
+        }
+        let n = name.to_string_lossy();
+        self.prune
+            && (matches!(
+                &*n,
+                "node_modules"
+                    | "target"
+                    | "dist"
+                    | ".venv"
+                    | "venv"
+                    | "__pycache__"
+                    | ".next"
+                    | ".gradle"
+            ) || n.starts_with(".venv-"))
+            && self.dir.symlink_metadata(path).is_ok_and(|m| m.is_dir())
     }
     pub fn with_limits(mut self, lines: usize, chars: usize) -> Self {
         self.lines = lines.clamp(1, 500);
@@ -83,6 +123,9 @@ impl Tools {
             .is_err_and(|e| e.kind() == io::ErrorKind::PermissionDenied)
         {
             return Err(outside());
+        }
+        if p.ancestors().any(|a| self.excluded(a)) {
+            return Err("path excluded".into());
         }
         Ok(p)
     }

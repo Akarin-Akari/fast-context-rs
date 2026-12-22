@@ -107,6 +107,9 @@ sudo fast-context-mcp-rs extract-key
 | 环境变量 | 默认值 | 作用 |
 | --- | --- | --- |
 | FC_MAX_TURNS / FC_MAX_COMMANDS | 3 / 8 | 默认搜索轮数和每轮声明的命令数 |
+| FC_TOTAL_TIMEOUT_MS | 90000 | 整次检索的等待上限（1000–600000 ms）。时间不足时提前请求最终答案。客户端可设置更短的独立超时 |
+| FC_INCLUDE_GENERATED | 0 | 设为 1 恢复依赖、构建目录和 Git 内部目录的遍历。显式 exclude_paths 仍生效 |
+| FC_PERF | 0 | 设为 1 将目录树、指纹、登录、RPC、工具批次和总耗时写入 stderr |
 | FC_TIMEOUT_MS | 30000 | 单轮流式 RPC 超时参数，重试可能增加总耗时 |
 | FC_RESULT_MAX_LINES / FC_LINE_MAX_CHARS | 50 / 250 | 常规工具输出的行数和每行长度限制 |
 | FC_CACHE_TTL_MS / FC_CACHE_MAX_ENTRIES | 300000 / 200 | 进程内查询缓存有效期和条目上限 |
@@ -150,3 +153,12 @@ cargo test --locked --test tools
 ```
 
 Protobuf 与未压缩帧逐字节对照。gzip 帧由两端交叉解码，比较解压后的内容。
+
+
+### 大仓库检索
+
+初始目录树按兄弟节点分配 64 KiB 预算。连续单子目录最多压缩 12 层，`tree_depth` 按展示层数计算。预算只限制目录提示，搜索仍可深入子目录。
+
+默认跳过 `node_modules`、`target`、`dist`、`.venv`、`.venv-*`、`venv`、`__pycache__`、`.next`、`.gradle`，并停止向 `.git` 目录内递归。需要搜索这些目录时设置 `FC_INCLUDE_GENERATED=1`。`exclude_paths` 按文件名或仓库相对路径匹配，应用于目录树、缓存指纹、本地工具及返回路径。过滤用于控制搜索范围，不是访问控制机制。指纹扫描达到 5000 个文件时跳过结果缓存，以免漏掉后续文件变化。
+
+离线性能测试可运行 `cargo run --release --example local_bench -- "/path/to/repo"`。它连续三次测量目录树、指纹及全仓库查找 CaptchaController.java 的耗时，不调用远端服务。

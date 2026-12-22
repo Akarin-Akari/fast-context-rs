@@ -85,7 +85,23 @@ fn format_files(t: &Tools, xml: &str, max: u64) -> String {
     }
     out
 }
+use std::time::{Duration, Instant};
+fn perf(stage: &str, start: Instant) {
+    if env::var("FC_PERF").as_deref() == Ok("1") {
+        eprintln!(
+            "[perf] {stage} {:.2}ms",
+            start.elapsed().as_secs_f64() * 1000.
+        );
+    }
+}
 pub async fn search(a: Value) -> Result<String> {
+    let start = Instant::now();
+    let budget = Duration::from_millis(env_num("FC_TOTAL_TIMEOUT_MS", 90000, 1000, 600000));
+    let result = tokio::time::timeout(budget, search_inner(a, start, budget)).await;
+    perf("total", start);
+    result.context("search time budget exhausted")?
+}
+async fn search_inner(a: Value, start: Instant, budget: Duration) -> Result<String> {
     let query = a["query"].as_str().context("query required")?;
     let turns = num(&a, "max_turns", env_num("FC_MAX_TURNS", 3, 1, 5), 5)?;
     let max = num(&a, "max_results", 10, 30)?;
@@ -108,9 +124,13 @@ pub async fn search(a: Value) -> Result<String> {
     };
     let enabled = crate::cache::enabled();
     let (tools, map, d, stamp) = tokio::task::spawn_blocking(move || -> Result<_> {
-        let t = Tools::new(&root)?;
-        let (map, d) = t.repo_map(depth, &exclude)?;
-        let stamp = enabled.then(|| t.fingerprint());
+        let timer = Instant::now();
+        let t = Tools::new(&root)?.with_exclusions(&exclude);
+        let (map, d) = t.repo_map(depth, &[])?;
+        perf("repo_map", timer);
+        let timer = Instant::now();
+        let stamp = enabled.then(|| t.fingerprint()).flatten();
+        perf("fingerprint", timer);
         Ok((t, map, d, stamp))
     })
     .await??;
@@ -128,16 +148,20 @@ pub async fn search(a: Value) -> Result<String> {
     let user = format!(
         "Problem Statement: {query}\n\nRepo Map (tree -L {d} /codebase):\n\x60\x60\x60text\n{map}\n\x60\x60\x60"
     );
+    let timer = Instant::now();
     let mut req = StreamRequest {
         metadata: rpc::login().await?,
         messages: vec![message(5, prompt), message(1, user)],
         tools: definitions(commands),
     };
+    perf("login", timer);
     let mut patterns = Vec::<String>::new();
     let mut answer = String::new();
     let mut rounds = 0;
     let mut extra = 0;
+    let mut retried_empty = false;
     while rounds <= turns {
+        let timer = Instant::now();
         let text = match rpc::stream(&mut req,timeout).await {
             Err(e) if req.messages.len()>4 && (e.to_string().contains("413") || e.downcast_ref::<reqwest::Error>().is_some_and(|r|r.is_timeout()))=>{
                 let end=req.messages.len()-2;
@@ -146,6 +170,7 @@ pub async fn search(a: Value) -> Result<String> {
             },
             other=>other?
         }.replace("</s>", "");
+        perf("rpc", timer);
         let Some((thinking, name, args)) = parse(&text) else {
             rpc::trace("unstructured response");
             answer = text;
@@ -154,6 +179,17 @@ pub async fn search(a: Value) -> Result<String> {
         if name == "answer" {
             rpc::trace("answer");
             answer = args["answer"].as_str().unwrap_or_default().into();
+            if !answer.contains("<file ")
+                && !retried_empty
+                && rounds < turns
+                && start.elapsed() < budget * 2 / 3
+            {
+                retried_empty = true;
+                answer.clear();
+                rounds += 1;
+                req.messages.push(message(1,"No files were returned. Try an alternative search using file names, glob or narrower directories before answering.".into()));
+                continue;
+            }
             break;
         }
         ensure!(name == "restricted_exec", "unsupported remote tool");
@@ -175,7 +211,9 @@ pub async fn search(a: Value) -> Result<String> {
         }
         rpc::trace(&format!("restricted_exec: {valid} commands"));
         let id = Uuid::new_v4().to_string();
+        let timer = Instant::now();
         let results = tools.batch(&args).await;
+        perf("local_batch", timer);
         req.messages.push(ChatMessage {
             call: Some(ToolCall {
                 id: id.clone(),
@@ -188,11 +226,18 @@ pub async fn search(a: Value) -> Result<String> {
             reference: Some(id),
             ..message(4, results)
         });
-        if valid == 0 && extra < 2 {
+        // Reserve the final RPC when another exploration round risks the deadline.
+        if rounds < turns
+            && budget.saturating_sub(start.elapsed())
+                <= Duration::from_millis(timeout).min(budget / 3)
+        {
+            rounds = turns;
+        } else if valid == 0 && extra < 2 {
             extra += 1;
             continue;
+        } else {
+            rounds += 1;
         }
-        rounds += 1;
         if rounds == turns {
             req.messages
                 .push(message(1, include_str!("../assets/final.txt").into()))

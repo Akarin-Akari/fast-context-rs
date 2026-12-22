@@ -113,3 +113,55 @@ async fn absolute_and_long_line() {
         "2:end\n3:"
     );
 }
+
+#[tokio::test]
+async fn scoped_exclusions_and_compaction() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    for d in [
+        "src/main/java/com/example",
+        "src/main/java/com/example/target",
+        "node_modules/pkg",
+        "private",
+    ] {
+        fs::create_dir_all(root.join(d)).unwrap();
+        fs::write(root.join(d).join("Demo.java"), "needle").unwrap();
+    }
+    let t = Tools::new(root)
+        .unwrap()
+        .with_exclusions(&["private".into()]);
+    let (map, _) = t.repo_map(2, &[]).unwrap();
+    assert!(map.contains("src/main/java/com/example"));
+    assert!(!map.contains("private") && !map.contains("node_modules"));
+    let stamp = t.fingerprint();
+    fs::write(root.join("private/Demo.java"), "changed needle").unwrap();
+    assert_eq!(stamp, t.fingerprint());
+    for kind in ["glob", "rg"] {
+        let s=t.execute(json!({"type":kind,"path":"/codebase","pattern":if kind=="glob" {"**/*.java"} else {"needle"}})).await;
+        assert_eq!(s.matches("Demo.java").count(), 1, "{s}");
+    }
+    assert!(t.answer_path("/codebase/private/Demo.java").is_none());
+}
+#[test]
+fn wide_map_preserves_later_siblings() {
+    let tmp = tempfile::tempdir().unwrap();
+    fs::create_dir(tmp.path().join("a")).unwrap();
+    for n in 0..600 {
+        fs::write(tmp.path().join(format!("a/{n}{}.txt", "x".repeat(120))), "").unwrap();
+    }
+    fs::write(tmp.path().join("z.rs"), "").unwrap();
+    let map = Tools::new(tmp.path()).unwrap().repo_map(3, &[]).unwrap().0;
+    assert!(map.len() <= 65536 && map.contains("z.rs"));
+}
+
+#[test]
+fn fingerprint_changes_for_nested_sources() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("src/lib.rs");
+    fs::create_dir(tmp.path().join("src")).unwrap();
+    fs::write(&path, "one").unwrap();
+    let tools = Tools::new(tmp.path()).unwrap();
+    let first = tools.fingerprint().unwrap();
+    fs::write(&path, "two longer").unwrap();
+    assert_ne!(first, tools.fingerprint().unwrap());
+}
