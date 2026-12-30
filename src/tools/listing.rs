@@ -2,33 +2,58 @@ use super::*;
 use chrono::{DateTime, Local};
 use globset::GlobBuilder;
 
+const MAX_TREE_BYTES: usize = 250 * 1024;
+
 impl Tools {
     pub(super) fn names(&self, p: &Path, all: bool) -> io::Result<Vec<String>> {
-        if self.prune && p.ends_with(".git") {
+        self.names_with_prune(p, all, false)
+    }
+    fn names_with_prune(&self, p: &Path, all: bool, apply_prune: bool) -> io::Result<Vec<String>> {
+        if apply_prune && self.prune && p.ends_with(".git") {
             return Ok(Vec::new());
         }
-        let mut names = self
-            .dir
-            .read_dir(p)?
+        let mut names = fs::read_dir(self.full(p))?
             .filter_map(|e| e.ok()?.file_name().into_string().ok())
             .filter(|s| all || !s.starts_with('.'))
+            .filter(|name| !(apply_prune && self.pruned_name(name)))
             .filter(|name| !self.excluded(&p.join(name)))
             .collect::<Vec<_>>();
         names.sort_by(|a, b| a.encode_utf16().cmp(b.encode_utf16()));
         Ok(names)
+    }
+    /// 与 Node 的 readdirSync 一致，保留目录项文件类型，避免在 Windows 上逐项再调 stat。
+    fn entries_with_type(&self, p: &Path, all: bool, apply_prune: bool) -> io::Result<Vec<(String, bool)>> {
+        if apply_prune && self.prune && p.ends_with(".git") {
+            return Ok(Vec::new());
+        }
+        let mut out = Vec::new();
+        for entry in fs::read_dir(self.full(p))?.flatten() {
+            let Ok(name) = entry.file_name().into_string() else {
+                continue;
+            };
+            if (!all && name.starts_with('.'))
+                || (apply_prune && self.pruned_name(&name))
+                || self.excluded(&p.join(&name))
+            {
+                continue;
+            }
+            let is_dir = entry.file_type().is_ok_and(|t| t.is_dir());
+            out.push((name, is_dir));
+        }
+        out.sort_by(|a, b| a.0.encode_utf16().cmp(b.0.encode_utf16()));
+        Ok(out)
     }
     pub(super) fn ls(&self, p: &Path, c: &Value) -> io::Result<String> {
         let names = self.names(p, c["all"] == true)?;
         if c["long_format"] != true {
             return Ok(self.trim(&names.join("\n")));
         }
+        let full = self.full(p);
         let mut lines = vec![format!("total {}", names.len())];
         for name in names.into_iter().take(self.lines) {
-            let row = self
-                .dir
-                .metadata(p.join(&name))
+            let row = fs::metadata(full.join(&name))
                 .and_then(|m| {
-                    let date = DateTime::<Local>::from(m.modified()?.into_std());
+                    let date = DateTime::<Local>::from(m.modified()?);
                     let kind = if m.is_dir() { 'd' } else { '-' };
                     Ok(format!(
                         "{kind}rwxr-xr-x  1 user  staff {:8} {} {name}",
@@ -44,8 +69,8 @@ impl Tools {
     pub(super) fn tree(&self, p: &Path, raw: &str, c: &Value) -> io::Result<String> {
         let depth = c["levels"].as_u64().filter(|n| *n > 0).unwrap_or(u64::MAX);
         let mut rows = vec![raw.replace(self.root.to_string_lossy().as_ref(), "/codebase")];
-        let mut stack = vec![(p.to_owned(), String::new(), 0, true)];
-        while let Some((path, mut prefix, level, last)) = stack.pop() {
+        let mut stack = vec![(p.to_owned(), String::new(), 0, true, true)];
+        while let Some((path, mut prefix, level, last, is_dir)) = stack.pop() {
             if level > 0 {
                 let name = path.file_name().unwrap().to_string_lossy();
                 if name.contains(".DS_Store") {
@@ -60,26 +85,33 @@ impl Tools {
                 }
                 prefix.push_str(if last { "    " } else { "│   " });
             }
-            if level >= depth || !self.dir.symlink_metadata(&path)?.is_dir() {
+            if level >= depth || !is_dir {
                 continue;
             }
-            for (i, name) in self.names(&path, false)?.into_iter().rev().enumerate() {
-                stack.push((path.join(name), prefix.clone(), level + 1, i == 0));
+            for (i, (name, child_dir)) in self
+                .entries_with_type(&path, false, false)?
+                .into_iter()
+                .rev()
+                .enumerate()
+            {
+                stack.push((path.join(name), prefix.clone(), level + 1, i == 0, child_dir));
             }
         }
         Ok(self.trim(&rows.join("\n")))
     }
-    pub(super) fn glob(&self, base: &Path, pattern: &str, c: &Value) -> String {
-        let none = "(no matches)".to_string();
-        let Ok(g) = GlobBuilder::new(pattern).literal_separator(true).build() else {
-            return none;
-        };
+    pub(super) fn glob(&self, base: &Path, pattern: &str, c: &Value) -> Result<String, String> {
+        let g = GlobBuilder::new(pattern)
+            .literal_separator(true)
+            .build()
+            .map_err(|e| format!("invalid glob pattern '{pattern}': {e}"))?;
         let matcher = g.compile_matcher();
         let mut matches = Vec::new();
         let mut stack = vec![PathBuf::new()];
+        let is_recursive = pattern.contains("**");
         while let Some(rel) = stack.pop() {
             let path = base.join(&rel);
-            let Ok(meta) = self.dir.symlink_metadata(&path) else {
+            let full = self.full(&path);
+            let Ok(meta) = fs::symlink_metadata(&full) else {
                 continue;
             };
             if meta.is_symlink() {
@@ -97,7 +129,7 @@ impl Tools {
                         break;
                     }
                 }
-                if !pattern.contains("**") || name.to_string_lossy().starts_with('.') {
+                if !is_recursive || name.to_string_lossy().starts_with('.') {
                     continue;
                 }
             }
@@ -113,100 +145,107 @@ impl Tools {
             }
         }
         matches.sort_by(|a, b| a.encode_utf16().cmp(b.encode_utf16()));
-        if matches.is_empty() {
-            none
+        Ok(if matches.is_empty() {
+            "(no matches)".into()
         } else {
             matches.join("\n")
-        }
+        })
     }
 }
 impl Tools {
     pub fn answer_path(&self, input: &str) -> Option<PathBuf> {
         let p = self.resolve(input).ok()?;
-        self.dir
-            .metadata(&p)
-            .ok()?
-            .is_file()
-            .then(|| self.root.join(p))
+        let full = self.full(&p);
+        fs::metadata(&full).ok()?.is_file().then_some(full)
     }
+    /// 与 Node 原版一致：250 KiB 预算，超限时逐级降深度重试；仍超限则回退到顶层 ls。
     pub fn repo_map(&self, depth: u64, exclude: &[String]) -> io::Result<(String, u64)> {
         let scoped = self.clone().with_exclusions(exclude);
+        for level in (1..=depth).rev() {
+            let mut text = String::from("/codebase");
+            let fits = scoped.map_level(Path::new("."), level, "", MAX_TREE_BYTES, &mut text)?;
+            if fits && text.len() <= MAX_TREE_BYTES {
+                return Ok((text, level));
+            }
+        }
+        // Ultimate fallback: top-level ls capped at MAX_TREE_BYTES.
         let mut text = String::from("/codebase");
-        scoped.map_level(Path::new("."), depth, "", 64 * 1024, &mut text)?;
-        Ok((text, depth))
+        let entries = scoped.names_with_prune(Path::new("."), false, true)?;
+        let count = entries.len();
+        for (i, name) in entries.into_iter().enumerate() {
+            let line = format!("\n├── {name}");
+            if text.len() + line.len() > MAX_TREE_BYTES {
+                let remaining = count - i;
+                let note = format!("\n└── … ({remaining} more)");
+                if text.len() + note.len() <= MAX_TREE_BYTES {
+                    text.push_str(&note);
+                }
+                break;
+            }
+            text.push_str(&line);
+        }
+        Ok((text, 0))
     }
 
-    // Reserve space for siblings so a wide first subtree cannot consume the map.
+    // Return false as soon as the output would exceed the byte budget so caller falls back to depth - 1.
     fn map_level(
         &self,
         base: &Path,
         depth: u64,
         prefix: &str,
-        end: usize,
+        limit: usize,
         out: &mut String,
-    ) -> io::Result<()> {
+    ) -> io::Result<bool> {
         if depth == 0 {
-            return Ok(());
+            return Ok(true);
         }
-        let names = self.names(base, false)?;
-        let count = names.len();
-        for (i, name) in names.into_iter().enumerate() {
+        let entries = self.entries_with_type(base, false, true)?;
+        let count = entries.len();
+        for (i, (name, is_dir)) in entries.into_iter().enumerate() {
             let remaining = count - i;
-            let room = end.saturating_sub(out.len());
-            if room < 512 && remaining > 1 {
-                let note = format!("\n{prefix}└── … ({remaining} more)");
-                if note.len() <= room {
-                    out.push_str(&note);
-                }
-                break;
-            }
             let mut path = base.join(&name);
             let mut label = name;
-            let dir = self.dir.symlink_metadata(&path).is_ok_and(|m| m.is_dir());
-            // Bound additional reads, even for artificially deep single-child trees.
+            // Compact single-child directory chains to preserve depth budget.
             for _ in 0..12 {
-                if !dir || label.len() > 384 {
+                if !is_dir || label.len() > 384 {
                     break;
                 }
-                let Ok(children) = self.names(&path, false) else {
+                let Ok(children) = self.entries_with_type(&path, false, true) else {
                     break;
                 };
-                let [child] = children.as_slice() else { break };
-                let next = path.join(child);
-                if !self.dir.symlink_metadata(&next).is_ok_and(|m| m.is_dir()) {
+                let [(child, true)] = children.as_slice() else {
                     break;
-                }
-                path = next;
+                };
+                path = path.join(child);
                 label.push('/');
                 label.push_str(child);
             }
             let last = remaining == 1;
             let line = format!("\n{prefix}{}{label}", if last { "└── " } else { "├── " });
-            if line.len() > room {
-                break;
+            if out.len() + line.len() > limit {
+                return Ok(false);
             }
             out.push_str(&line);
-            if dir && depth > 1 {
-                let share = (end - out.len()) / remaining;
-                if share > 64 {
-                    let pad = format!("{prefix}{}", if last { "    " } else { "│   " });
-                    self.map_level(&path, depth - 1, &pad, out.len() + share, out)?;
+            if is_dir && depth > 1 {
+                let pad = format!("{prefix}{}", if last { "    " } else { "│   " });
+                if !self.map_level(&path, depth - 1, &pad, limit, out)? {
+                    return Ok(false);
                 }
             }
         }
-        Ok(())
+        Ok(true)
     }
 }
 
 impl Tools {
-    // Keep cache invalidation bounded and never follow directory links.
+    // Keep cache invalidation bounded, skip unreadable entries instead of failing the whole stamp.
     pub fn fingerprint(&self) -> Option<u64> {
         use std::hash::{DefaultHasher, Hash, Hasher};
         let mut hash = DefaultHasher::new();
         self.root.hash(&mut hash);
         // Mix lightweight git state when present so large repos still invalidate on commits/staging.
         for git_file in [".git/HEAD", ".git/index"] {
-            if let Ok(meta) = self.dir.metadata(git_file) {
+            if let Ok(meta) = fs::metadata(self.root.join(git_file)) {
                 git_file.hash(&mut hash);
                 meta.len().hash(&mut hash);
                 meta.modified().ok().hash(&mut hash);
@@ -216,24 +255,27 @@ impl Tools {
         let mut files = 0usize;
         let mut truncated = false;
         'walk: while let Some(base) = stack.pop() {
-            let mut entries = self
-                .dir
-                .read_dir(&base)
-                .ok()?
-                .collect::<Result<Vec<_>, _>>()
-                .ok()?;
+            let Ok(rd) = fs::read_dir(self.full(&base)) else {
+                continue;
+            };
+            let mut entries: Vec<_> = rd.flatten().collect();
             entries.sort_by_cached_key(|entry| entry.file_name());
             for entry in entries {
                 let name = entry.file_name();
+                let name_str = name.to_string_lossy();
                 let path = base.join(&name);
-                if (self.prune && name == ".git") || self.excluded(&path) {
+                if self.pruned_name(&name_str) || self.excluded(&path) {
                     continue;
                 }
-                // Use the parent handle for metadata instead of reopening every ancestor.
-                let meta = entry.metadata().ok()?;
-                if meta.is_dir() {
+                let Ok(ft) = entry.file_type() else {
+                    continue;
+                };
+                if ft.is_dir() {
                     stack.push(path);
-                } else if meta.is_file() {
+                } else if ft.is_file() {
+                    let Ok(meta) = entry.metadata() else {
+                        continue;
+                    };
                     path.hash(&mut hash);
                     meta.len().hash(&mut hash);
                     meta.modified().ok().hash(&mut hash);

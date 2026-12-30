@@ -70,6 +70,7 @@ impl Evidence {
         }
     }
 
+    #[cfg(test)]
     pub(super) fn recover(
         self,
         tools: &Tools,
@@ -77,7 +78,19 @@ impl Evidence {
         patterns: &mut Vec<String>,
         max: u64,
     ) -> Option<String> {
+        self.recover_with_history(tools, raw, "", patterns, max)
+    }
+
+    pub(super) fn recover_with_history(
+        self,
+        tools: &Tools,
+        raw: &str,
+        history: &str,
+        patterns: &mut Vec<String>,
+        max: u64,
+    ) -> Option<String> {
         let mut files = Vec::<(std::path::PathBuf, Hit)>::new();
+        // 1. 优先从本次回答文本中宽松提取明确引用的文件。
         for (name, range) in repair::loose(raw, patterns) {
             let Some(path) = tools.answer_path(&name) else {
                 continue;
@@ -93,13 +106,18 @@ impl Evidence {
                 break;
             }
         }
+        // 2. 从本地真实执行证据中恢复：高置信（读过或 ≥2 正则命中）优先；
+        //    若没有高置信结果，再放宽到 1 个正则命中的文件，避免超时/乱码时直接丢空结果。
         if files.is_empty() {
-            let mut candidates = self
-                .0
+            let all = self.0.into_iter().collect::<Vec<_>>();
+            let has_strong = all.iter().any(|(_, h)| h.read || h.patterns.len() >= 2);
+            let mut candidates = all
                 .into_iter()
-                .filter(|(_, h)| h.read || h.patterns.len() >= 2)
+                .filter(|(_, h)| !has_strong || h.read || h.patterns.len() >= 2)
                 .collect::<Vec<_>>();
-            candidates.sort_by_key(|(_, h)| std::cmp::Reverse((h.read, h.patterns.len())));
+            candidates.sort_by_key(|(_, h)| {
+                std::cmp::Reverse((h.read, h.patterns.len(), h.ranges.len()))
+            });
             for (name, h) in candidates {
                 if let Some(path) = tools.answer_path(&name)
                     && !files.iter().any(|(p, _)| p == &path)
@@ -108,6 +126,24 @@ impl Evidence {
                     if files.len() >= max as usize {
                         break;
                     }
+                }
+            }
+        }
+        // 3. 仍然为空时，对齐 Node salvageSearchEvidence，从对话历史中宽松提取真实存在的文件路径。
+        if files.is_empty() && !history.is_empty() {
+            for (name, range) in repair::loose(history, patterns) {
+                let Some(path) = tools.answer_path(&name) else {
+                    continue;
+                };
+                if let Some((_, h)) = files.iter_mut().find(|(p, _)| p == &path) {
+                    h.add(range)
+                } else {
+                    let mut h = Hit::default();
+                    h.add(range);
+                    files.push((path, h));
+                }
+                if files.len() >= max as usize {
+                    break;
                 }
             }
         }

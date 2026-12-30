@@ -57,12 +57,20 @@ fn client() -> Result<&'static Client> {
     if let Some(c) = HTTP.get() {
         return Ok(c);
     }
-    let c = Client::builder();
-    let c = if env::var_os("FC_TEST_BASE_URL").is_some() {
-        c.no_proxy()
-    } else {
-        c
-    };
+    let mut c = Client::builder();
+    if env::var_os("FC_TEST_BASE_URL").is_some() {
+        c = c.no_proxy();
+    }
+    if matches!(
+        env::var("FC_ALLOW_INSECURE_TLS")
+            .unwrap_or_default()
+            .to_lowercase()
+            .as_str(),
+        "1" | "true" | "on" | "yes"
+    ) {
+        trace("FC_ALLOW_INSECURE_TLS enabled: accepting invalid TLS certificates");
+        c = c.danger_accept_invalid_certs(true);
+    }
     let c = c
         .user_agent("connect-go/1.18.1 (go1.25.5)")
         .redirect(reqwest::redirect::Policy::none())
@@ -78,7 +86,7 @@ fn post(path: &str) -> Result<reqwest::RequestBuilder> {
         .header("Connect-Protocol-Version", "1"))
 }
 fn should_retry_status(status: u16) -> bool {
-    status >= 500
+    status >= 500 || status == 429
 }
 async fn unary(path: &str, bytes: Vec<u8>, gzip: bool) -> Result<Response> {
     let payload = if gzip {
@@ -96,7 +104,9 @@ async fn unary(path: &str, bytes: Vec<u8>, gzip: bool) -> Result<Response> {
         match r.body(payload.clone()).send().await {
             Ok(response) => {
                 let status = response.status().as_u16();
-                if !should_retry_status(status) || attempt == 2 {
+                let long_wait = status == 429
+                    && errors::retry_after(&response).is_some_and(|s| s > 5);
+                if !should_retry_status(status) || long_wait || attempt == 2 {
                     return Ok(response);
                 }
             }
@@ -371,7 +381,13 @@ pub async fn stream(req: &mut StreamRequest, ms: u64) -> Result<String> {
                 refresh(&mut req.metadata).await?;
                 continue;
             }
-            Ok(resp) if retry.used || attempt == 2 || !should_retry_status(resp.status().as_u16()) => {
+            Ok(resp)
+                if retry.used
+                    || attempt == 2
+                    || !should_retry_status(resp.status().as_u16())
+                    || (resp.status().as_u16() == 429
+                        && errors::retry_after(&resp).is_some_and(|s| s > 5)) =>
+            {
                 return Err(errors::http("GetDevstralStream", resp, &req.metadata)
                     .await
                     .into());
@@ -454,8 +470,8 @@ mod retry_tests {
     }
 
     #[test]
-    fn does_not_retry_429_and_only_retries_5xx() {
-        assert!(!should_retry_status(429));
+    fn retries_429_and_5xx_only() {
+        assert!(should_retry_status(429));
         assert!(!should_retry_status(401));
         assert!(!should_retry_status(403));
         assert!(!should_retry_status(413));

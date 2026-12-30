@@ -93,16 +93,14 @@ fn perf(stage: &str, start: Instant) {
 }
 pub async fn search(a: Value) -> Result<String> {
     let start = Instant::now();
-    let budget = Duration::from_millis(env_num("FC_TOTAL_TIMEOUT_MS", 90000, 1000, 600000));
-    let result = tokio::time::timeout(
-        budget,
-        search_inner(a, start, budget, rpc::login(), rpc::stream),
-    )
-    .await;
+    let budget = env::var("FC_TOTAL_TIMEOUT_MS")
+        .ok()
+        .and_then(|s| s.parse::<u64>().ok())
+        .filter(|n| *n > 0)
+        .map(|n| Duration::from_millis(n.clamp(1000, 600000)));
+    let result = search_inner(a, start, budget, rpc::login(), rpc::stream).await;
     perf("total", start);
-    result
-        .context("TIMEOUT: search time budget exhausted")?
-        .map_err(diagnostic)
+    result.map_err(diagnostic)
 }
 fn diagnostic(err: anyhow::Error) -> anyhow::Error {
     let message = format!("{err:#}");
@@ -129,7 +127,7 @@ fn diagnostic(err: anyhow::Error) -> anyhow::Error {
 async fn search_inner(
     a: Value,
     start: Instant,
-    budget: Duration,
+    budget: Option<Duration>,
     login: impl Future<Output = Result<Metadata>>,
     mut stream: impl AsyncFnMut(&mut StreamRequest, u64) -> Result<String>,
 ) -> Result<String> {
@@ -214,16 +212,61 @@ async fn search_inner(
     let mut rounds = 0;
     let mut extra = 0;
     let mut retried_empty = false;
+    let retry_empty_enabled = matches!(
+        env::var("FC_RETRY_EMPTY")
+            .unwrap_or_default()
+            .to_lowercase()
+            .as_str(),
+        "1" | "true" | "on" | "yes"
+    );
+    let mut stream_err: Option<anyhow::Error> = None;
     while rounds <= turns {
         let timer = Instant::now();
-        let text = match stream(&mut req,timeout).await {
-            Err(e) if req.messages.len()>4 && (e.downcast_ref::<rpc::RemoteError>().is_some_and(|e| e.status==413) || e.downcast_ref::<reqwest::Error>().is_some_and(|r|r.is_timeout()))=>{
-                let end=req.messages.len()-2;
-                req.messages.splice(2..end,[message(1,"[Prior search rounds omitted to reduce payload. Provide your best answer based on available context.]".into())]);
-                stream(&mut req,timeout).await?
+        let remaining = budget.map(|b| b.saturating_sub(start.elapsed()));
+        if remaining.is_some_and(|r| r.is_zero()) {
+            stream_err = Some(anyhow::anyhow!("TIMEOUT: search time budget exhausted"));
+            break;
+        }
+        let call_fut = async {
+            match stream(&mut req, timeout).await {
+                Err(e)
+                    if req.messages.len() > 4
+                        && (e
+                            .downcast_ref::<rpc::RemoteError>()
+                            .is_some_and(|e| e.status == 413)
+                            || e.downcast_ref::<reqwest::Error>()
+                                .is_some_and(|r| r.is_timeout())) =>
+                {
+                    let end = req.messages.len() - 2;
+                    req.messages.splice(2..end, [message(
+                        1,
+                        "[Prior search rounds omitted to reduce payload. Provide your best answer based on available context.]".into(),
+                    )]);
+                    stream(&mut req, timeout).await
+                }
+                other => other,
+            }
+        };
+        let text = match remaining {
+            Some(rem) => match tokio::time::timeout(rem, call_fut).await {
+                Ok(Ok(s)) => s.replace("</s>", ""),
+                Ok(Err(e)) => {
+                    stream_err = Some(e);
+                    break;
+                }
+                Err(_) => {
+                    stream_err = Some(anyhow::anyhow!("TIMEOUT: search time budget exhausted"));
+                    break;
+                }
             },
-            other=>other?
-        }.replace("</s>", "");
+            None => match call_fut.await {
+                Ok(s) => s.replace("</s>", ""),
+                Err(e) => {
+                    stream_err = Some(e);
+                    break;
+                }
+            },
+        };
         perf("rpc", timer);
         let Some((thinking, name, args)) = parse(&text) else {
             rpc::trace("unstructured response");
@@ -233,10 +276,13 @@ async fn search_inner(
         if name == "answer" {
             rpc::trace("answer");
             answer = args["answer"].as_str().unwrap_or_default().into();
-            if !answer.contains("<file ")
+            let within_retry_budget =
+                budget.is_none_or(|b| start.elapsed() < b * 2 / 3);
+            if retry_empty_enabled
+                && !answer.contains("<file ")
                 && !retried_empty
                 && rounds < turns
-                && start.elapsed() < budget * 2 / 3
+                && within_retry_budget
             {
                 retried_empty = true;
                 answer.clear();
@@ -282,10 +328,12 @@ async fn search_inner(
             reference: Some(id),
             ..message(4, results)
         });
-        // Reserve the final RPC when another exploration round risks the deadline.
+        // Only converge early when user explicitly configured FC_TOTAL_TIMEOUT_MS.
         if rounds < turns
-            && budget.saturating_sub(start.elapsed())
-                <= Duration::from_millis(timeout).min(budget / 3)
+            && budget.is_some_and(|b| {
+                b.saturating_sub(start.elapsed())
+                    <= Duration::from_millis(timeout).min(b / 3)
+            })
         {
             rounds = turns;
         } else if valid == 0 && extra < 2 {
@@ -299,16 +347,35 @@ async fn search_inner(
                 .push(message(1, include_str!("../assets/final.txt").into()))
         }
     }
+    let history = req
+        .messages
+        .iter()
+        .skip(2)
+        .flat_map(|m| {
+            [
+                Some(m.content.as_str()),
+                m.call.as_ref().map(|c| c.arguments.as_str()),
+            ]
+        })
+        .flatten()
+        .collect::<Vec<_>>()
+        .join("\n");
     let (mut out, mut patterns, salvaged) = tokio::task::spawn_blocking(move || {
         let normal = format_files(&tools, &answer, max);
         if !normal.starts_with("Found ")
-            && let Some(recovered) = evidence.recover(&tools, &answer, &mut patterns, max)
+            && let Some(recovered) =
+                evidence.recover_with_history(&tools, &answer, &history, &mut patterns, max)
         {
             return (recovered, patterns, true);
         }
         (normal, patterns, false)
     })
     .await?;
+    if let Some(err) = stream_err {
+        if !salvaged {
+            return Err(err);
+        }
+    }
     patterns.retain(|p| p.encode_utf16().count() >= 3);
     if !patterns.is_empty() {
         if out == "No relevant files found." {
@@ -392,7 +459,7 @@ mod replay {
         let result = search_inner(
             json!({"query":query,"project_path":root.path(),"max_turns":1}),
             Instant::now(),
-            Duration::from_secs(90),
+            Some(Duration::from_secs(90)),
             async { Ok(Metadata::default()) },
             async |req: &mut StreamRequest, _: u64| {
                 if replies.len() == 1 {

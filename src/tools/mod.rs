@@ -1,8 +1,8 @@
 mod listing;
 mod search;
-use cap_std::fs::Dir;
 use serde_json::Value;
 use std::{
+    fs::{self, File},
     io::{self, BufRead, BufReader, Read},
     path::{Component, Path, PathBuf},
     sync::Arc,
@@ -11,7 +11,7 @@ use std::{
 #[derive(Clone)]
 pub struct Tools {
     root: PathBuf,
-    dir: Arc<Dir>,
+    canonical_root: PathBuf,
     lines: usize,
     chars: usize,
     filters: Arc<Vec<globset::GlobMatcher>>,
@@ -35,15 +35,22 @@ fn virtual_name(p: &Path) -> String {
 impl Tools {
     pub fn new(root: &Path) -> io::Result<Self> {
         let root = std::path::absolute(root)?;
-        let dir = Arc::new(Dir::open_ambient_dir(&root, cap_std::ambient_authority())?);
+        let canonical_root = fs::canonicalize(&root).unwrap_or_else(|_| root.clone());
         Ok(Self {
             root,
+            canonical_root,
             filters: Arc::default(),
             prune: std::env::var("FC_INCLUDE_GENERATED").as_deref() != Ok("1"),
-            dir,
             lines: limit("FC_RESULT_MAX_LINES", 50, 1, 500),
             chars: limit("FC_LINE_MAX_CHARS", 250, 20, 10000),
         })
+    }
+    fn full(&self, rel: &Path) -> PathBuf {
+        if rel == Path::new(".") || rel.as_os_str().is_empty() {
+            self.root.clone()
+        } else {
+            self.root.join(rel)
+        }
     }
     pub fn with_exclusions(mut self, patterns: &[String]) -> Self {
         let filters = Arc::make_mut(&mut self.filters);
@@ -54,22 +61,21 @@ impl Tools {
         }));
         self
     }
+    /// 仅匹配用户显式 exclude_paths（纯字符串匹配，不做 syscall）。
     fn excluded(&self, path: &Path) -> bool {
         let Some(name) = path.file_name() else {
             return false;
         };
         let rel = path.strip_prefix(".").unwrap_or(path);
-        if self
-            .filters
+        self.filters
             .iter()
             .any(|g| g.is_match(name) || g.is_match(rel))
-        {
-            return true;
-        }
-        let n = name.to_string_lossy();
+    }
+    /// 仅用于 repo_map 和 fingerprint 的生成目录跳过（纯字符串匹配，不做 stat）。
+    fn pruned_name(&self, name: &str) -> bool {
         self.prune
             && (matches!(
-                &*n,
+                name,
                 "node_modules"
                     | "target"
                     | "dist"
@@ -78,16 +84,22 @@ impl Tools {
                     | "__pycache__"
                     | ".next"
                     | ".gradle"
-            ) || n.starts_with(".venv-"))
-            && self.dir.symlink_metadata(path).is_ok_and(|m| m.is_dir())
+                    | ".git"
+            ) || name.starts_with(".venv-"))
+    }
+    /// 传给 rg 的 --glob 排除项（仅用户显式 exclude_paths）。
+    fn rg_exclusions(&self) -> Vec<String> {
+        self.filters
+            .iter()
+            .map(|g| g.glob().glob().to_string())
+            .collect()
     }
     pub fn with_limits(mut self, lines: usize, chars: usize) -> Self {
         self.lines = lines.clamp(1, 500);
         self.chars = chars.clamp(20, 10000);
         self
     }
-    // Only the trusted root is opened with ambient authority. All subsequent
-    // filesystem operations are relative to the capability, including ignore files.
+    /// 词法规范化 + 真实路径边界校验（仅一次 canonicalize，不再用 cap_std 逐级开句柄）。
     fn resolve(&self, input: &str) -> Result<PathBuf, String> {
         let outside = || format!("path outside codebase: {input}");
         let s = input.trim().replace('\\', "/");
@@ -101,6 +113,7 @@ impl Tools {
         } else if Path::new(&s).is_absolute() {
             Path::new(&s)
                 .strip_prefix(&self.root)
+                .or_else(|_| Path::new(&s).strip_prefix(&self.canonical_root))
                 .map_err(|_| outside())?
         } else {
             Path::new(&s)
@@ -117,12 +130,23 @@ impl Tools {
         if p.as_os_str().is_empty() {
             p.push(".")
         }
-        if self
-            .dir
-            .metadata(&p)
-            .is_err_and(|e| e.kind() == io::ErrorKind::PermissionDenied)
-        {
-            return Err(outside());
+        // Check symlink escape against canonical root for the path itself or its deepest existing ancestor.
+        let mut probe = self.full(&p);
+        loop {
+            match fs::canonicalize(&probe) {
+                Ok(real) => {
+                    if !real.starts_with(&self.canonical_root) {
+                        return Err(outside());
+                    }
+                    break;
+                }
+                Err(e) if e.kind() == io::ErrorKind::PermissionDenied => return Err(outside()),
+                Err(_) => {
+                    if probe == self.root || probe == self.canonical_root || !probe.pop() {
+                        break;
+                    }
+                }
+            }
         }
         if p.ancestors().any(|a| self.excluded(a)) {
             return Err("path excluded".into());
@@ -203,27 +227,33 @@ impl Tools {
             return Err("missing or invalid file path".into());
         }
         let p = self.resolve(raw)?;
-        let meta = self.dir.metadata(&p).ok();
+        let full = self.full(&p);
+        let meta = fs::metadata(&full).ok();
         match kind {
-            "readfile" => self
-                .readfile(&p, c)
-                .map_err(|_| format!("file not found: {raw}")),
+            "readfile" => self.readfile(&p, c).map_err(|e| {
+                if e.kind() == io::ErrorKind::NotFound || e.kind() == io::ErrorKind::InvalidInput {
+                    format!("file not found: {raw}")
+                } else {
+                    format!("{e}: {raw}")
+                }
+            }),
             "rg" if meta.is_none() => Err(format!("path does not exist: {raw}")),
             "rg" => self.grep(&p, pattern, c),
-            "glob" => Ok(self.glob(&p, pattern, c)),
+            "glob" => self.glob(&p, pattern, c),
             _ if meta.is_none() => Err(format!("dir not found: {raw}")),
             _ if !meta.unwrap().is_dir() => Err(format!("not a directory: {raw}")),
-            "ls" => self.ls(&p, c).map_err(|_| format!("dir not found: {raw}")),
+            "ls" => self.ls(&p, c).map_err(|e| format!("{e}: {raw}")),
             _ => self
                 .tree(&p, raw, c)
-                .map_err(|_| format!("failed to generate tree for {raw}")),
+                .map_err(|e| format!("failed to generate tree for {raw}: {e}")),
         }
     }
     fn readfile(&self, p: &Path, c: &Value) -> io::Result<String> {
-        if !self.dir.metadata(p)?.is_file() {
+        let full = self.full(p);
+        if !fs::metadata(&full)?.is_file() {
             return Err(io::ErrorKind::InvalidInput.into());
         }
-        let mut reader = BufReader::new(self.dir.open(p)?);
+        let mut reader = BufReader::new(File::open(&full)?);
         let start = c["start_line"].as_u64().unwrap_or(1).max(1);
         let end = c["end_line"]
             .as_u64()

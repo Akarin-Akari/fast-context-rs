@@ -136,10 +136,12 @@ async fn scoped_exclusions_and_compaction() {
     let stamp = t.fingerprint();
     fs::write(root.join("private/Demo.java"), "changed needle").unwrap();
     assert_eq!(stamp, t.fingerprint());
-    for kind in ["glob", "rg"] {
-        let s=t.execute(json!({"type":kind,"path":"/codebase","pattern":if kind=="glob" {"**/*.java"} else {"needle"}})).await;
-        assert_eq!(s.matches("Demo.java").count(), 1, "{s}");
-    }
+        for kind in ["glob", "rg"] {
+            let s=t.execute(json!({"type":kind,"path":"/codebase","pattern":if kind=="glob" {"**/*.java"} else {"needle"}})).await;
+            assert!(!s.contains("private"), "{s}");
+            assert!(s.contains("com/example/Demo.java"), "{s}");
+            assert_eq!(s.matches("Demo.java").count(), 3, "{s}");
+        }
     assert!(t.answer_path("/codebase/private/Demo.java").is_none());
 }
 #[test]
@@ -151,7 +153,7 @@ fn wide_map_preserves_later_siblings() {
     }
     fs::write(tmp.path().join("z.rs"), "").unwrap();
     let map = Tools::new(tmp.path()).unwrap().repo_map(3, &[]).unwrap().0;
-    assert!(map.len() <= 65536 && map.contains("z.rs"));
+    assert!(map.len() <= 250 * 1024 && map.contains("z.rs"));
 }
 
 #[test]

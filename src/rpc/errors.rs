@@ -66,7 +66,7 @@ pub(super) fn check() -> Result<()> {
 fn clean(raw: &str, meta: &Metadata) -> String {
     static PRIVATE: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(
-        r#"(?i)(?:bearer\s+|(?:authorization|api[_-]?key|token|password|secret)["']?\s*[:=]\s*["']?(?:bearer\s+)?)[^\s,;'"]+|eyJ[\w.-]+|[A-Za-z0-9_-]{32,}"#
+        r#"(?i)(?:bearer\s+|(?:authorization|api[_-]?key|token|password|secret)["']?\s*[:=]\s*["']?(?:bearer\s+)?)[^\s,;'"]+|eyJ[\w.-]+"#
     ).unwrap()
     });
     let mut msg = raw.to_owned();
@@ -79,7 +79,7 @@ fn clean(raw: &str, meta: &Metadata) -> String {
         .replace_all(&msg, "[redacted]")
         .chars()
         .filter(|c| !c.is_control())
-        .take(384)
+        .take(1024)
         .collect()
 }
 
@@ -105,10 +105,11 @@ pub(super) fn remote(
         code,
         detail,
     };
-    if error.limited() {
-        // Prevent concurrent follow-up searches from hammering an exhausted service.
-        let delay = wait.unwrap_or(30).clamp(1, 86400);
-        UNTIL.fetch_max(now().saturating_add(delay), Ordering::Relaxed);
+    // Only honor explicit Retry-After from the server; never invent a blind 30s local block.
+    if error.limited()
+        && let Some(delay) = wait.filter(|&d| d > 0)
+    {
+        UNTIL.fetch_max(now().saturating_add(delay.clamp(1, 86400)), Ordering::Relaxed);
     }
     error
 }
