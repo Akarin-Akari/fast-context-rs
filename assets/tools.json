@@ -23,6 +23,11 @@
             "default": [],
             "description": "Directory/file patterns to exclude from tree and search context. Useful for reducing payload size on large repos. Examples: ['node_modules', 'dist', '.git', 'build', 'coverage', '*.min.*']"
           },
+          "include_generated": {
+            "type": "boolean",
+            "default": false,
+            "description": "Set to true to expand normally omitted dependency/build directories (e.g. node_modules, dist, target) and bypass .gitignore filters in rg for this search."
+          },
           "tree_depth": {
             "type": "integer",
             "minimum": 1,

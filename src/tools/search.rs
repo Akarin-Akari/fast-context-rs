@@ -79,8 +79,8 @@ fn run_with_timeout(
 }
 
 impl Tools {
-    fn rules(&self, base: &Path) -> Gitignore {
-        let mut b = GitignoreBuilder::new(base);
+    pub(super) fn rules(&self, base: &Path) -> Gitignore {
+        let mut b = GitignoreBuilder::new(base.strip_prefix(".").unwrap_or(base));
         for name in [".gitignore", ".ignore", ".rgignore"] {
             let path = self.full(&base.join(name));
             if !fs::metadata(&path).is_ok_and(|m| m.is_file()) {
@@ -112,8 +112,11 @@ impl Tools {
         let mut cmd = Command::new(rg);
         cmd.current_dir(&self.root)
             .env("RIPGREP_CONFIG_PATH", "")
-            .args(["--no-heading", "-n", "--null", "--no-require-git"])
+            .args(["--no-heading", "-n", "--null"])
             .args(["--path-separator", "/", "--max-count", "50"]);
+        if !self.prune {
+            cmd.arg("--no-ignore");
+        }
         if c["case_sensitive"] == false {
             cmd.arg("-i");
         }
@@ -181,21 +184,28 @@ impl Tools {
             }
         }
         let filters = builder.build().map_err(|e| e.to_string())?;
+        let apply_ignore = self.prune && self.has_git();
         let mut stack = vec![(p.to_owned(), 0)];
         let mut parents = p.ancestors().skip(1).collect::<Vec<_>>();
         if p == Path::new(".") {
             parents.clear()
         }
-        let mut rules = parents
-            .into_iter()
-            .rev()
-            .map(|d| self.rules(d))
-            .collect::<Vec<_>>();
+        let mut rules = if apply_ignore {
+            parents
+                .into_iter()
+                .rev()
+                .map(|d| self.rules(d))
+                .collect::<Vec<_>>()
+        } else {
+            Vec::new()
+        };
         let inherited = rules.len();
         let mut output = String::new();
         let mut count = 0;
         while let Some((path, depth)) = stack.pop() {
-            rules.truncate(inherited + depth);
+            if apply_ignore {
+                rules.truncate(inherited + depth);
+            }
             let full = self.full(&path);
             let Ok(m) = fs::symlink_metadata(&full) else {
                 continue;
@@ -207,11 +217,16 @@ impl Tools {
                     continue;
                 }
                 if !filter.is_whitelist() {
-                    let ignored = rules
-                        .iter()
-                        .rev()
-                        .map(|r: &Gitignore| r.matched(&path, dir))
-                        .find(|v| !v.is_none());
+                    let clean = path.strip_prefix(".").unwrap_or(&path);
+                    let ignored = if apply_ignore {
+                        rules
+                            .iter()
+                            .rev()
+                            .map(|r: &Gitignore| r.matched(clean, dir))
+                            .find(|v| !v.is_none())
+                    } else {
+                        None
+                    };
                     if path
                         .file_name()
                         .is_some_and(|n| n.to_string_lossy().starts_with('.'))
@@ -222,7 +237,9 @@ impl Tools {
                 }
             }
             if dir {
-                rules.push(self.rules(&path));
+                if apply_ignore {
+                    rules.push(self.rules(&path));
+                }
                 for name in self
                     .names(&path, true)
                     .unwrap_or_default()

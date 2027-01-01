@@ -82,6 +82,7 @@ async fn confinement() {
 async fn nested_ignore_and_case() {
     let t = tempfile::tempdir().unwrap();
     let root = t.path();
+    fs::create_dir(root.join(".git")).unwrap();
     fs::create_dir(root.join("sub")).unwrap();
     fs::write(root.join(".gitignore"), "sub/drop.rs\n").unwrap();
     fs::write(root.join("sub/.gitignore"), "skip.rs\n").unwrap();
@@ -99,6 +100,19 @@ async fn nested_ignore_and_case() {
             .await,
         "(no matches)"
     );
+}
+
+#[tokio::test]
+async fn non_git_rg_does_not_apply_gitignore() {
+    let t = tempfile::tempdir().unwrap();
+    let root = t.path();
+    fs::write(root.join(".gitignore"), "ignored.rs\n").unwrap();
+    fs::write(root.join("ignored.rs"), "needle_here\n").unwrap();
+    let tools = Tools::new(root).unwrap();
+    let out = tools
+        .execute(json!({"type":"rg","pattern":"needle_here","path":"/codebase"}))
+        .await;
+    assert!(out.contains("/codebase/ignored.rs:1:needle_here"), "{out}");
 }
 
 #[tokio::test]
@@ -130,9 +144,15 @@ async fn scoped_exclusions_and_compaction() {
     let t = Tools::new(root)
         .unwrap()
         .with_exclusions(&["private".into()]);
-    let (map, _) = t.repo_map(2, &[]).unwrap();
-    assert!(map.contains("src/main/java/com/example"));
-    assert!(!map.contains("private") && !map.contains("node_modules"));
+    let map = t.repo_map_with_stats(2, &[]).unwrap();
+    assert!(map.text.contains("src/main/java/com/example"), "{}", map.text);
+    assert!(!map.text.contains("private"), "{}", map.text);
+    assert!(
+        map.text.contains("node_modules/ (omitted)") && !map.text.contains("pkg"),
+        "{}",
+        map.text
+    );
+    assert!(map.omitted_dirs >= 1, "omitted_dirs={}", map.omitted_dirs);
     let stamp = t.fingerprint();
     fs::write(root.join("private/Demo.java"), "changed needle").unwrap();
     assert_eq!(stamp, t.fingerprint());
@@ -166,4 +186,74 @@ fn fingerprint_changes_for_nested_sources() {
     let first = tools.fingerprint().unwrap();
     fs::write(&path, "two longer").unwrap();
     assert_ne!(first, tools.fingerprint().unwrap());
+}
+
+#[tokio::test]
+async fn gitignore_drives_omission_and_include_generated_bypasses_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::create_dir(root.join(".git")).unwrap();
+    fs::write(root.join(".gitignore"), "node_modules/\nbuild_out/\n").unwrap();
+    for (dir, file, body) in [
+        ("dist", "tracked.js", "tracked_token"),
+        ("node_modules/pkg", "index.js", "dep_token"),
+        ("build_out", "gen.js", "gen_token"),
+    ] {
+        fs::create_dir_all(root.join(dir)).unwrap();
+        fs::write(root.join(dir).join(file), body).unwrap();
+    }
+    let default_tools = Tools::new(root).unwrap();
+    let map = default_tools.repo_map_with_stats(3, &[]).unwrap();
+    assert!(map.text.contains("tracked.js"), "{}", map.text);
+    assert!(
+        map.text.contains("node_modules/ (omitted)") && !map.text.contains("index.js"),
+        "{}",
+        map.text
+    );
+    assert!(
+        map.text.contains("build_out/ (omitted)") && !map.text.contains("gen.js"),
+        "{}",
+        map.text
+    );
+    assert_eq!(map.omitted_dirs, 2);
+
+    let included = Tools::new(root).unwrap().with_include_generated(true);
+    let expanded = included.repo_map_with_stats(3, &[]).unwrap();
+    assert!(expanded.text.contains("index.js"), "{}", expanded.text);
+    assert!(expanded.text.contains("gen.js"), "{}", expanded.text);
+    assert_eq!(expanded.omitted_dirs, 0);
+    let rg_out = included
+        .execute(json!({"type":"rg","pattern":"dep_token","path":"/codebase"}))
+        .await;
+    assert!(rg_out.contains("/codebase/node_modules/pkg/index.js:1:dep_token"), "{rg_out}");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn in_repo_symlink_is_traversed_without_looping() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::create_dir_all(root.join("packages/ui/src")).unwrap();
+    fs::write(root.join("packages/ui/src/Button.tsx"), "export const Button = 1;").unwrap();
+    fs::create_dir_all(root.join("apps/web")).unwrap();
+    std::os::unix::fs::symlink(root.join("packages/ui"), root.join("apps/web/ui_link")).unwrap();
+    std::os::unix::fs::symlink(root.join("apps/web"), root.join("packages/ui/loop_back")).unwrap();
+
+    let tools = Tools::new(root).unwrap();
+    let map = tools.repo_map(4, &[]).unwrap().0;
+    assert!(map.contains("ui_link"), "{map}");
+    assert!(map.contains("Button.tsx"), "{map}");
+
+    let tree_out = tools
+        .execute(json!({"type":"tree","path":"/codebase/apps/web","levels":3}))
+        .await;
+    assert!(tree_out.contains("Button.tsx"), "{tree_out}");
+
+    let glob_out = tools
+        .execute(json!({"type":"glob","path":"/codebase/apps/web","pattern":"**/*.tsx"}))
+        .await;
+    assert!(
+        glob_out.contains("/codebase/apps/web/ui_link/src/Button.tsx"),
+        "{glob_out}"
+    );
 }

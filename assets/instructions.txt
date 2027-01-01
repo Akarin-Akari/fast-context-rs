@@ -4,4 +4,5 @@ Tunable parameters:
 - max_turns (1-5, default 3): How many search rounds. INCREASE if results are incomplete. Use 1 for quick lookups.
 - max_results (1-30, default 10): Maximum number of files to return.
 - exclude_paths (string array, default []): Directory/file patterns to exclude from tree. Use for large repos to reduce payload size (e.g. ['node_modules', 'dist', '.git']).
+- include_generated (boolean, default false): Expand omitted dependency/build directories (such as node_modules/dist/target) and search ignored files for this query.
 The response includes [config] and [diagnostic] lines — read them to decide if you should retry with different parameters.

@@ -8,6 +8,13 @@ use std::{
     sync::Arc,
 };
 
+#[derive(Clone, Debug)]
+pub struct RepoMap {
+    pub text: String,
+    pub depth: u64,
+    pub omitted_dirs: usize,
+}
+
 #[derive(Clone)]
 pub struct Tools {
     root: PathBuf,
@@ -71,7 +78,7 @@ impl Tools {
             .iter()
             .any(|g| g.is_match(name) || g.is_match(rel))
     }
-    /// 仅用于 repo_map 和 fingerprint 的生成目录跳过（纯字符串匹配，不做 stat）。
+    /// 仅用于无 .gitignore 时的 repo_map/fingerprint 兜底生成目录折叠（纯字符串匹配，不做 stat）。
     fn pruned_name(&self, name: &str) -> bool {
         self.prune
             && (matches!(
@@ -86,6 +93,26 @@ impl Tools {
                     | ".gradle"
                     | ".git"
             ) || name.starts_with(".venv-"))
+    }
+    /// 允许单次检索按需包含生成/依赖目录（覆盖默认折叠与 .gitignore 忽略）。
+    pub fn with_include_generated(mut self, include: bool) -> Self {
+        if include {
+            self.prune = false;
+        }
+        self
+    }
+    pub fn include_generated(&self) -> bool {
+        !self.prune
+    }
+    /// 仓库根目录是否存在 .git（文件或目录，兼容 worktree/submodule）。
+    pub(super) fn has_git(&self) -> bool {
+        self.root.join(".git").exists()
+    }
+    /// 仓库根目录是否存在任意忽略文件。
+    pub(super) fn has_root_ignore_file(&self) -> bool {
+        [".gitignore", ".ignore", ".rgignore"]
+            .into_iter()
+            .any(|name| fs::metadata(self.root.join(name)).is_ok_and(|m| m.is_file()))
     }
     /// 传给 rg 的 --glob 排除项（仅用户显式 exclude_paths）。
     fn rg_exclusions(&self) -> Vec<String> {
@@ -211,7 +238,14 @@ impl Tools {
         if !c.is_object() {
             return Err("missing or invalid command".into());
         }
-        let kind = c["type"].as_str().unwrap_or_default();
+        let mut kind = c["type"].as_str().unwrap_or_default();
+        if kind.is_empty() {
+            if c["file"].is_string() {
+                kind = "readfile";
+            } else if c["pattern"].is_string() && c["path"].is_string() {
+                kind = "rg";
+            }
+        }
         let file = kind == "readfile";
         if !matches!(kind, "readfile" | "ls" | "tree" | "rg" | "glob") {
             return Err(format!("unknown command type '{kind}'"));

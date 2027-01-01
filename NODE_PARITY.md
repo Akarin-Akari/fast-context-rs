@@ -35,6 +35,7 @@ node tests/node-repair.mjs | cmp tests/fixtures/repair.json -
 node --test ../fast-context-mcp/test/response-repair.test.mjs ../fast-context-mcp/test/core-internals.test.mjs ../fast-context-mcp/test/parse-answer.test.mjs
 cargo test --locked
 cargo clippy --locked --all-targets -- -D warnings
+python3 scripts/parity_diff.py --suite all
 ```
 
 固定样本包括五个命令和三个非结构化结果。dispatch_replay 用模拟远端回复驱动真实 Rust 工具循环，测试数据为最小 Python 文件。它没有重放 MIA 当时未保存的原始响应。另已比对默认系统提示、强制回答文本与单命令工具定义。tests/compat.rs 与 tests/tools.rs 分别验证 Node 编码样本和本地工具样本。

@@ -5,7 +5,7 @@ use anyhow::{Context, Result, ensure};
 use fast_context_mcp_rs::*;
 use regex::Regex;
 use serde_json::Value;
-use std::{env, path::PathBuf};
+use std::{env, path::PathBuf, sync::LazyLock};
 use uuid::Uuid;
 
 pub fn env_num(k: &str, d: u64, min: u64, max: u64) -> u64 {
@@ -31,45 +31,143 @@ fn message(role: u32, content: String) -> ChatMessage {
     }
 }
 fn definitions(n: u64) -> String {
-    let mut tools: Value = serde_json::from_str(include_str!("../assets/commands.json")).unwrap();
-    let properties = &mut tools[0]["function"]["parameters"]["properties"];
-    for i in 2..=n {
-        let mut command = properties["command1"].clone();
-        command["description"] = command["description"]
-            .as_str()
-            .unwrap()
-            .replace("Command 1", &format!("Command {i}"))
-            .into();
-        properties[format!("command{i}")] = command;
+    // Preserve exact property order from commands.json (do NOT round-trip through serde_json::Value,
+    // whose default BTreeMap sorts keys alphabetically and pushes "type" to the end, causing Devstral
+    // to omit "type" in later rounds).
+    let raw = include_str!("../assets/commands.json").trim();
+    if n <= 1 {
+        return raw.to_owned();
     }
-    tools.to_string()
+    let cmd1_start = raw.find(r#""command1":"#).expect("command1 in commands.json");
+    let cmd1_body_start = cmd1_start + r#""command1":"#.len();
+    let tail_marker = r#"},"required":["command1"]"#;
+    let cmd1_body_end = raw[cmd1_body_start..]
+        .find(tail_marker)
+        .map(|i| cmd1_body_start + i)
+        .expect("command1 end in commands.json");
+    let cmd1_body = &raw[cmd1_body_start..cmd1_body_end];
+    let mut out = String::with_capacity(raw.len() + (n as usize - 1) * (cmd1_body.len() + 16));
+    out.push_str(&raw[..cmd1_body_end]);
+    for i in 2..=n {
+        out.push_str(&format!(r#","command{i}":"#));
+        out.push_str(&cmd1_body.replace("Command 1", &format!("Command {i}")));
+    }
+    out.push_str(&raw[cmd1_body_end..]);
+    out
+}
+
+/// Serialize tool call arguments keeping natural command order and `"type"` first in each command,
+/// matching Node.js JSON.stringify insertion order so the remote model's in-context tool format stays stable.
+fn serialize_tool_args(args: &Value) -> String {
+    let Some(obj) = args.as_object() else {
+        return args.to_string();
+    };
+    let mut entries: Vec<(&String, &Value)> = obj.iter().collect();
+    entries.sort_by_key(|(k, _)| {
+        k.strip_prefix("command")
+            .and_then(|n| n.parse::<u32>().ok())
+            .map_or((1u8, 0u32, k.as_str()), |n| (0u8, n, k.as_str()))
+    });
+    let mut out = String::from("{");
+    for (idx, (k, v)) in entries.into_iter().enumerate() {
+        if idx > 0 {
+            out.push(',');
+        }
+        out.push_str(&serde_json::to_string(k).unwrap_or_default());
+        out.push(':');
+        if let Some(cmd) = v.as_object() {
+            const ORDER: &[&str] = &[
+                "type",
+                "pattern",
+                "file",
+                "path",
+                "start_line",
+                "end_line",
+                "levels",
+                "include",
+                "exclude",
+                "long_format",
+                "all",
+                "type_filter",
+                "case_sensitive",
+            ];
+            out.push('{');
+            let mut first = true;
+            for &key in ORDER {
+                if let Some(val) = cmd.get(key) {
+                    if !first {
+                        out.push(',');
+                    }
+                    first = false;
+                    out.push_str(&serde_json::to_string(key).unwrap_or_default());
+                    out.push(':');
+                    out.push_str(&val.to_string());
+                }
+            }
+            for (key, val) in cmd {
+                if !ORDER.contains(&key.as_str()) {
+                    if !first {
+                        out.push(',');
+                    }
+                    first = false;
+                    out.push_str(&serde_json::to_string(key).unwrap_or_default());
+                    out.push(':');
+                    out.push_str(&val.to_string());
+                }
+            }
+            out.push('}');
+        } else {
+            out.push_str(&v.to_string());
+        }
+    }
+    out.push('}');
+    out
 }
 fn parse(text: &str) -> Option<(&str, &str, Value)> {
-    let (thinking, call) = text.split_once("[TOOL_CALLS]")?;
-    let (name, raw) = call.split_once("[ARGS]")?;
-    let raw = raw.trim_start();
-    let args = repair::arguments(name.trim(), raw)?;
-    Some((thinking.trim(), name.trim(), args))
+    static CALL: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"\[TOOL_CALLS\]\s*([A-Za-z0-9_]+)\s*\[ARGS\]").unwrap());
+    for caps in CALL.captures_iter(text) {
+        let m = caps.get(0)?;
+        let name = caps.get(1)?.as_str();
+        let raw = text[m.end()..].trim_start();
+        if let Some(args) = repair::arguments(name, raw) {
+            return Some((text[..m.start()].trim(), name, args));
+        }
+    }
+    None
 }
-fn format_files(t: &Tools, xml: &str, max: u64) -> String {
+struct FormatResult {
+    text: String,
+    filtered_invalid: usize,
+    truncated: usize,
+}
+fn format_files(t: &Tools, xml: &str, max: u64) -> FormatResult {
     let file = Regex::new(r#"(?s)<file\s+path=["']([^"']+)["']>(.*?)</file>"#).unwrap();
     let range = Regex::new(r"<range>(\d+)-(\d+)</range>").unwrap();
     let mut rows = vec![];
+    let mut filtered_invalid = 0usize;
+    let mut truncated = 0usize;
     for m in file.captures_iter(xml) {
         let Some(path) = t.answer_path(&m[1]) else {
+            filtered_invalid += 1;
             continue;
         };
+        if rows.len() >= max as usize {
+            truncated += 1;
+            continue;
+        }
         let spans = range
             .captures_iter(&m[2])
             .map(|r| format!("L{}-{}", &r[1], &r[2]))
             .collect::<Vec<_>>()
             .join(", ");
         rows.push(format!("{} ({spans})", path.display()));
-        if rows.len() >= max as usize {
-            break;
-        }
     }
-    render(rows)
+    FormatResult {
+        text: render(rows),
+        filtered_invalid,
+        truncated,
+    }
 }
 fn render(rows: Vec<String>) -> String {
     let n = rows.len();
@@ -142,6 +240,10 @@ async fn search_inner(
             .cloned()
             .unwrap_or_else(|| serde_json::json!([])),
     )?;
+    let include_generated = match a.get("include_generated") {
+        None | Some(Value::Null) => false,
+        Some(v) => v.as_bool().context("invalid include_generated")?,
+    };
     let root = match a
         .get("project_path")
         .map(|v| v.as_str().context("invalid project_path"))
@@ -160,17 +262,25 @@ async fn search_inner(
     normalized_exclude.sort();
     normalized_exclude.dedup();
     let enabled = crate::cache::enabled();
-    let (tools, map, d, stamp) = tokio::task::spawn_blocking(move || -> Result<_> {
+    let (tools, repo_map, stamp) = tokio::task::spawn_blocking(move || -> Result<_> {
         let timer = Instant::now();
-        let t = Tools::new(&root)?.with_exclusions(&exclude);
-        let (map, d) = t.repo_map(depth, &[])?;
+        let t = Tools::new(&root)?
+            .with_exclusions(&exclude)
+            .with_include_generated(include_generated);
+        let repo_map = t.repo_map_with_stats(depth, &[])?;
         perf("repo_map", timer);
         let timer = Instant::now();
         let stamp = enabled.then(|| t.fingerprint()).flatten();
         perf("fingerprint", timer);
-        Ok((t, map, d, stamp))
+        Ok((t, repo_map, stamp))
     })
     .await??;
+    let effective_include_generated = tools.include_generated();
+    let RepoMap {
+        text: map,
+        depth: d,
+        omitted_dirs,
+    } = repo_map;
     let key = stamp.map(|s| {
         (
             s,
@@ -181,6 +291,7 @@ async fn search_inner(
                 depth,
                 commands,
                 normalized_exclude,
+                effective_include_generated,
                 env::var("WS_MODEL").ok()
             ])
             .to_string(),
@@ -212,12 +323,13 @@ async fn search_inner(
     let mut rounds = 0;
     let mut extra = 0;
     let mut retried_empty = false;
-    let retry_empty_enabled = matches!(
+    let retry_empty_enabled = !matches!(
         env::var("FC_RETRY_EMPTY")
             .unwrap_or_default()
+            .trim()
             .to_lowercase()
             .as_str(),
-        "1" | "true" | "on" | "yes"
+        "0" | "false" | "off" | "no"
     );
     let mut stream_err: Option<anyhow::Error> = None;
     while rounds <= turns {
@@ -299,7 +411,10 @@ async fn search_inner(
             if !k.starts_with("command") {
                 continue;
             }
-            if v["type"].is_string() {
+            if v["type"].is_string()
+                || v["file"].is_string()
+                || (v["pattern"].is_string() && v["path"].is_string())
+            {
                 valid += 1
             }
             if v["type"] == "rg"
@@ -320,7 +435,7 @@ async fn search_inner(
             call: Some(ToolCall {
                 id: id.clone(),
                 name: name.into(),
-                arguments: args.to_string(),
+                arguments: serialize_tool_args(&args),
             }),
             ..message(2, thinking.into())
         });
@@ -360,21 +475,34 @@ async fn search_inner(
         .flatten()
         .collect::<Vec<_>>()
         .join("\n");
-    let (mut out, mut patterns, salvaged) = tokio::task::spawn_blocking(move || {
-        let normal = format_files(&tools, &answer, max);
-        if !normal.starts_with("Found ")
-            && let Some(recovered) =
-                evidence.recover_with_history(&tools, &answer, &history, &mut patterns, max)
-        {
-            return (recovered, patterns, true);
-        }
-        (normal, patterns, false)
-    })
-    .await?;
-    if let Some(err) = stream_err {
-        if !salvaged {
-            return Err(err);
-        }
+    let (mut out, mut patterns, salvaged, filtered_invalid, truncated_results) =
+        tokio::task::spawn_blocking(move || {
+            let formatted = format_files(&tools, &answer, max);
+            if !formatted.text.starts_with("Found ")
+                && let Some(recovered) =
+                    evidence.recover_with_history(&tools, &answer, &history, &mut patterns, max)
+            {
+                return (
+                    recovered,
+                    patterns,
+                    true,
+                    formatted.filtered_invalid,
+                    formatted.truncated,
+                );
+            }
+            (
+                formatted.text,
+                patterns,
+                false,
+                formatted.filtered_invalid,
+                formatted.truncated,
+            )
+        })
+        .await?;
+    if let Some(err) = stream_err
+        && !salvaged
+    {
+        return Err(err);
     }
     patterns.retain(|p| p.encode_utf16().count() >= 3);
     if !patterns.is_empty() {
@@ -384,6 +512,21 @@ async fn search_inner(
         out.push_str(&format!("\n\ngrep keywords: {}", patterns.join(", ")))
     }
     out.push_str(&format!("\n\n[config] tree_depth={d}, tree_size={kb}KB, max_turns={turns}, max_results={max}, timeout_ms={timeout}{exclude_note}"));
+    if effective_include_generated {
+        out.push_str(", include_generated=true");
+    }
+    if omitted_dirs > 0 {
+        out.push_str(&format!(", omitted_dirs={omitted_dirs}"));
+    }
+    if filtered_invalid > 0 {
+        out.push_str(&format!(", filtered_invalid={filtered_invalid}"));
+    }
+    if truncated_results > 0 {
+        out.push_str(&format!(", truncated_results={truncated_results}"));
+    }
+    if retried_empty {
+        out.push_str(", retried_empty=true");
+    }
     if salvaged {
         out.push_str(", salvaged_response=true");
         rpc::trace("salvaged response");
@@ -407,26 +550,50 @@ mod tests {
         assert_eq!(tool, "restricted_exec");
         assert_eq!(args["command1"]["pattern"], "[{}]");
         assert!(parse("missing").is_none());
+        // Literal [TOOL_CALLS] mentioned inside thinking must not shadow the real tool call.
+        let with_literal = concat!(
+            "I noticed [TOOL_CALLS] parsing in core.mjs and example [TOOL_CALLS]fake[ARGS]not-json. ",
+            r#"[TOOL_CALLS]restricted_exec[ARGS]{"command1":{"type":"ls","path":"/codebase"}}"#
+        );
+        let (thought2, tool2, args2) = parse(with_literal).unwrap();
+        assert!(thought2.contains("[TOOL_CALLS] parsing in core.mjs"));
+        assert_eq!(tool2, "restricted_exec");
+        assert_eq!(args2["command1"]["type"], "ls");
     }
     #[test]
     fn command_schema() {
-        let v: Value = serde_json::from_str(&definitions(8)).unwrap();
+        let raw = definitions(8);
+        let v: Value = serde_json::from_str(&raw).unwrap();
         let props = &v[0]["function"]["parameters"]["properties"];
         assert_eq!(props.as_object().unwrap().len(), 8);
         assert_eq!(props["command8"]["oneOf"].as_array().unwrap().len(), 5);
+        // Ensure original key order is preserved ("type" before "function" / "pattern" / "file").
+        assert!(raw.starts_with(r#"[{"type":"function","function":{"name":"restricted_exec""#));
+        assert!(raw.contains(r#"{"type":{"type":"string","const":"rg""#));
+        assert!(raw.contains(r#"{"type":{"type":"string","const":"readfile""#));
+        let serialized = serialize_tool_args(&serde_json::json!({
+            "command2": {"file": "/codebase/a.rs", "start_line": 1, "type": "readfile"},
+            "command1": {"path": "/codebase", "pattern": "foo", "type": "rg"}
+        }));
+        assert_eq!(
+            serialized,
+            r#"{"command1":{"type":"rg","pattern":"foo","path":"/codebase"},"command2":{"type":"readfile","file":"/codebase/a.rs","start_line":1}}"#
+        );
     }
     #[test]
     fn valid_files_only() {
         let tmp = tempfile::tempdir().unwrap();
         std::fs::write(tmp.path().join("a.rs"), "test").unwrap();
         let t = Tools::new(tmp.path()).unwrap();
-        let s = format_files(
+        let res = format_files(
             &t,
             r#"<file path="/codebase/a.rs"><range>1-2</range></file><file path="../private"></file>"#,
             5,
         );
-        assert!(s.contains("a.rs (L1-2)"));
-        assert!(!s.contains("private"));
+        assert!(res.text.contains("a.rs (L1-2)"));
+        assert!(!res.text.contains("private"));
+        assert_eq!(res.filtered_invalid, 1);
+        assert_eq!(res.truncated, 0);
     }
 }
 
@@ -499,5 +666,43 @@ mod replay {
         let ok=run(r#"[TOOL_CALLS]answer[ARGS]{"answer":"<file path='/codebase/other.py'><range>1-1</range></file>"}"#,q).await;
         assert!(ok.contains("other.py (L1-1)") && !ok.contains("salvaged_response"));
         assert!(!ok.contains("orchestrator.py"));
+    }
+
+    #[tokio::test]
+    async fn default_empty_retry_and_diagnostics() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(root.path().join("node_modules/pkg")).unwrap();
+        std::fs::write(root.path().join("node_modules/pkg/dep.js"), "export const x = 1;").unwrap();
+        std::fs::write(root.path().join("a.rs"), "fn a() {}\n").unwrap();
+        std::fs::write(root.path().join("b.rs"), "fn b() {}\n").unwrap();
+        let mut replies = vec![
+            r#"[TOOL_CALLS]answer[ARGS]{"answer":"<ANSWER><file path=\"/codebase/a.rs\"><range>1-1</range></file><file path=\"/codebase/b.rs\"><range>1-1</range></file><file path=\"/codebase/missing.rs\"><range>1-1</range></file></ANSWER>"}"#,
+            r#"[TOOL_CALLS]answer[ARGS]{"answer":"<ANSWER></ANSWER>"}"#,
+        ];
+        let out = search_inner(
+            json!({
+                "query": "find a and b",
+                "project_path": root.path(),
+                "max_turns": 2,
+                "max_results": 1
+            }),
+            Instant::now(),
+            Some(Duration::from_secs(90)),
+            async { Ok(Metadata::default()) },
+            async |req: &mut StreamRequest, _: u64| {
+                if replies.len() == 2 {
+                    assert!(req.messages[1].content.contains("node_modules/ (omitted)"));
+                }
+                Ok(replies.pop().unwrap().to_owned())
+            },
+        )
+        .await
+        .unwrap();
+        assert!(replies.is_empty());
+        assert!(out.contains("Found 1 relevant files."), "{out}");
+        assert!(out.contains("omitted_dirs=1"), "{out}");
+        assert!(out.contains("filtered_invalid=1"), "{out}");
+        assert!(out.contains("truncated_results=1"), "{out}");
+        assert!(out.contains("retried_empty=true"), "{out}");
     }
 }
