@@ -142,7 +142,8 @@ impl Tools {
     pub(super) fn tree(&self, p: &Path, raw: &str, c: &Value) -> io::Result<String> {
         let depth = c["levels"].as_u64().filter(|n| *n > 0).unwrap_or(u64::MAX);
         let mut rows = vec![raw.replace(self.root.to_string_lossy().as_ref(), "/codebase")];
-        let root_canon = fs::canonicalize(self.full(p)).unwrap_or_else(|_| self.canonical_root.clone());
+        let root_canon =
+            fs::canonicalize(self.full(p)).unwrap_or_else(|_| self.canonical_root.clone());
         let mut stack = vec![(p.to_owned(), String::new(), 0, true, true, vec![root_canon])];
         while let Some((path, mut prefix, level, last, is_dir, ancestors)) = stack.pop() {
             if level > 0 {

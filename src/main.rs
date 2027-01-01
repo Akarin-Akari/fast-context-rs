@@ -1,6 +1,8 @@
 mod agent;
 mod auth;
 mod cache;
+mod config;
+mod provider;
 mod rpc;
 use rmcp::{ErrorData, RoleServer, ServerHandler, ServiceExt, model::*, service::RequestContext};
 use serde_json::Value;

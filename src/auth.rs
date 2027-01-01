@@ -130,15 +130,28 @@ fn product_json_candidates() -> Vec<PathBuf> {
     #[cfg(target_os = "macos")]
     {
         for app in ["Devin.app", "Windsurf.app"] {
-            paths.push(Path::new("/Applications").join(app).join("Contents/Resources/app/product.json"));
+            paths.push(
+                Path::new("/Applications")
+                    .join(app)
+                    .join("Contents/Resources/app/product.json"),
+            );
             if let Some(home) = env::home_dir() {
-                paths.push(home.join("Applications").join(app).join("Contents/Resources/app/product.json"));
+                paths.push(
+                    home.join("Applications")
+                        .join(app)
+                        .join("Contents/Resources/app/product.json"),
+                );
             }
         }
     }
     #[cfg(target_os = "linux")]
     {
-        for base in ["/usr/share/devin", "/usr/share/windsurf", "/opt/Devin", "/opt/Windsurf"] {
+        for base in [
+            "/usr/share/devin",
+            "/usr/share/windsurf",
+            "/opt/Devin",
+            "/opt/Windsurf",
+        ] {
             paths.push(Path::new(base).join("resources/app/product.json"));
         }
     }
@@ -146,7 +159,11 @@ fn product_json_candidates() -> Vec<PathBuf> {
     {
         if let Ok(local) = env::var("LOCALAPPDATA") {
             for app in ["Programs/Devin", "Programs/Windsurf"] {
-                paths.push(Path::new(&local).join(app).join("resources/app/product.json"));
+                paths.push(
+                    Path::new(&local)
+                        .join(app)
+                        .join("resources/app/product.json"),
+                );
             }
         }
     }

@@ -27,7 +27,10 @@ fn rg_binary() -> Option<&'static Path> {
         if let Some(p) = std::env::var_os("FC_RG_PATH").filter(|p| !p.is_empty()) {
             candidates.push(PathBuf::from(p));
         }
-        if let Some(dir) = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_owned)) {
+        if let Some(dir) = std::env::current_exe()
+            .ok()
+            .and_then(|e| e.parent().map(Path::to_owned))
+        {
             candidates.push(dir.join(exe));
         }
         if let Some(paths) = std::env::var_os("PATH") {

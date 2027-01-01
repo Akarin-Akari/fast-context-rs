@@ -16,6 +16,13 @@ pub(crate) struct RemoteError {
 }
 
 impl RemoteError {
+    pub(crate) fn new(status: u16, code: String, detail: String) -> Self {
+        Self {
+            status,
+            code,
+            detail,
+        }
+    }
     pub fn limited(&self) -> bool {
         self.status == 429 || self.code == "resource_exhausted"
     }
@@ -46,7 +53,7 @@ fn seconds(raw: &str, at: u64) -> Option<u64> {
         Some((stamp.max(0) as u64).saturating_sub(at))
     })
 }
-pub(super) fn retry_after(resp: &Response) -> Option<u64> {
+pub(crate) fn retry_after(resp: &Response) -> Option<u64> {
     seconds(resp.headers().get("retry-after")?.to_str().ok()?, now())
 }
 
@@ -63,14 +70,14 @@ pub(super) fn check() -> Result<()> {
     Ok(())
 }
 
-fn clean(raw: &str, meta: &Metadata) -> String {
+pub(crate) fn clean_secrets(raw: &str, secrets: &[&str]) -> String {
     static PRIVATE: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(
-        r#"(?i)(?:bearer\s+|(?:authorization|api[_-]?key|token|password|secret)["']?\s*[:=]\s*["']?(?:bearer\s+)?)[^\s,;'"]+|eyJ[\w.-]+"#
+        r#"(?i)(?:bearer\s+|(?:authorization|x-api-key|api[_-]?key|token|password|secret)["']?\s*[:=]\s*["']?(?:bearer\s+)?)[^\s,;'"]+|eyJ[\w.-]+|sk-[A-Za-z0-9_-]{8,}"#
     ).unwrap()
     });
     let mut msg = raw.to_owned();
-    for secret in [meta.key.as_str(), meta.jwt.as_deref().unwrap_or("")] {
+    for &secret in secrets {
         if !secret.is_empty() {
             msg = msg.replace(secret, "[redacted]");
         }
@@ -81,6 +88,10 @@ fn clean(raw: &str, meta: &Metadata) -> String {
         .filter(|c| !c.is_control())
         .take(1024)
         .collect()
+}
+
+fn clean(raw: &str, meta: &Metadata) -> String {
+    clean_secrets(raw, &[meta.key.as_str(), meta.jwt.as_deref().unwrap_or("")])
 }
 
 pub(super) fn remote(
@@ -109,7 +120,10 @@ pub(super) fn remote(
     if error.limited()
         && let Some(delay) = wait.filter(|&d| d > 0)
     {
-        UNTIL.fetch_max(now().saturating_add(delay.clamp(1, 86400)), Ordering::Relaxed);
+        UNTIL.fetch_max(
+            now().saturating_add(delay.clamp(1, 86400)),
+            Ordering::Relaxed,
+        );
     }
     error
 }

@@ -10,7 +10,108 @@
 - **按需初始化**。先通过 stdio 完成 MCP 握手，首次检索时再读取登录状态、建立 HTTP 客户端并获取 JWT。
 - **进程内搜索**。使用 Rust 原生库执行 `rg`、`readfile`、`tree`、`ls` 和 `glob`，文件操作交给 Tokio 阻塞线程池。工具仅在本次请求指定的项目根目录内读取。
 
-> **数据边界**：搜索依赖 Windsurf 云端服务。查询、目录树、系统信息及工具读取的代码片段会发送至后端。只对获准使用云端服务的项目启用。请指定最小必要的项目根目录。`exclude_paths` 仅过滤初始目录树，不能用作访问控制。
+> **数据边界**：默认使用 Windsurf 云端服务，也支持切换至自定义的 OpenAI / Anthropic 兼容后端或本地模型服务（如 Ollama、llama.cpp）。查询、目录树及工具读取的代码片段会发送至当前配置的模型后端。请指定最小必要的项目根目录。`exclude_paths` 用于过滤搜索上下文，不能用作访问控制。
+
+## 多模型后端配置
+
+未配置任何新选项时，默认使用 `windsurf`（与原版行为 100% 兼容）。支持通过**配置文件**和**环境变量**切换至任意兼容 OpenAI 协议或 Anthropic 协议的模型服务，优先级从高到低为：
+
+`环境变量 > 激活的 profile > 配置文件顶层字段 > 默认值（windsurf）`
+
+### 配置文件路径
+
+1. 环境变量 `FC_CONFIG` 指定的路径（显式指定但文件不存在或格式错误时直接报错，不静默回退）
+2. 默认路径：
+   - macOS / Linux：`$XDG_CONFIG_HOME/fast-context/config.json`（未设置 `XDG_CONFIG_HOME` 时为 `~/.config/fast-context/config.json`）
+   - Windows：`%APPDATA%\fast-context\config.json`
+
+### 配置文件示例（含 `profiles` 切换）
+
+```json
+{
+  "provider": "windsurf",
+  "profile": "",
+  "openai": {
+    "base_url": "https://api.openai.com/v1",
+    "api_key": "",
+    "model": "gpt-4.1-mini",
+    "max_tokens": 4096,
+    "temperature": 0.0,
+    "extra_headers": {}
+  },
+  "anthropic": {
+    "base_url": "https://api.anthropic.com",
+    "api_key": "",
+    "model": "claude-haiku-4-5-20251001",
+    "max_tokens": 4096,
+    "temperature": 0.0,
+    "anthropic_version": "2023-06-01",
+    "extra_headers": {}
+  },
+  "profiles": {
+    "deepseek": {
+      "provider": "openai",
+      "base_url": "https://api.deepseek.com/v1",
+      "model": "deepseek-chat"
+    },
+    "ollama-qwen": {
+      "provider": "openai",
+      "base_url": "http://127.0.0.1:11434/v1",
+      "model": "qwen2.5-coder:14b"
+    },
+    "claude-haiku": {
+      "provider": "anthropic",
+      "base_url": "https://api.anthropic.com",
+      "model": "claude-haiku-4-5-20251001",
+      "anthropic_version": "2023-06-01"
+    }
+  }
+}
+```
+
+- 配置文件中 `api_key` 可留空，会自动回退读取对应环境变量（`FC_OPENAI_API_KEY` / `OPENAI_API_KEY` 或 `FC_ANTHROPIC_API_KEY` / `ANTHROPIC_API_KEY`）。
+- 使用本地模型服务（如 Ollama、llama.cpp）时，若 `api_key` 为空则不发送 `Authorization` 请求头，且访问 `127.0.0.1` / `localhost` / `[::1]` 时自动绕过系统代理。
+- 可通过 `FC_PROFILE=ollama-qwen`（或在 JSON 顶层设置 `"profile": "ollama-qwen"`）快速切换预设配置。
+
+### 纯环境变量接入示例（无需配置文件）
+
+```sh
+# 1. OpenAI 或兼容接口（DeepSeek / Qwen / 内部网关等）
+FC_PROVIDER=openai \
+FC_OPENAI_BASE_URL="https://api.openai.com/v1" \
+FC_OPENAI_API_KEY="sk-..." \
+FC_OPENAI_MODEL="gpt-4.1-mini" \
+target/release/fast-context-mcp-rs
+
+# 2. 本地 Ollama / llama.cpp（无需 API Key）
+FC_PROVIDER=openai \
+FC_OPENAI_BASE_URL="http://127.0.0.1:11434/v1" \
+FC_OPENAI_MODEL="qwen2.5-coder:14b" \
+target/release/fast-context-mcp-rs
+
+# 3. Anthropic 协议
+FC_PROVIDER=anthropic \
+FC_ANTHROPIC_BASE_URL="https://api.anthropic.com" \
+FC_ANTHROPIC_API_KEY="sk-ant-..." \
+FC_ANTHROPIC_MODEL="claude-haiku-4-5-20251001" \
+target/release/fast-context-mcp-rs
+```
+
+### 后端相关环境变量
+
+| 环境变量 | 默认值 | 作用 |
+| --- | --- | --- |
+| FC_PROVIDER | windsurf | 后端协议：`windsurf` \| `openai` \| `anthropic` |
+| FC_CONFIG | 默认用户路径 | 显式指定 JSON 配置文件路径 |
+| FC_PROFILE | 空 | 激活配置文件中 `profiles` 下的命名配置 |
+| FC_OPENAI_BASE_URL | https://api.openai.com/v1 | OpenAI 兼容端点（自动补全 `/chat/completions`，不重复拼接） |
+| FC_OPENAI_API_KEY | 回退 OPENAI_API_KEY | OpenAI 鉴权密钥（本地服务可留空） |
+| FC_OPENAI_MODEL | gpt-4.1-mini | OpenAI 协议使用的模型名 |
+| FC_ANTHROPIC_BASE_URL | https://api.anthropic.com | Anthropic 兼容端点（自动补全 `/v1/messages`，不重复拼接） |
+| FC_ANTHROPIC_API_KEY | 回退 ANTHROPIC_API_KEY | Anthropic 鉴权密钥 |
+| FC_ANTHROPIC_MODEL | claude-haiku-4-5-20251001 | Anthropic 协议使用的模型名 |
+| FC_ANTHROPIC_VERSION | 2023-06-01 | `anthropic-version` 请求头 |
+| FC_MAX_TOKENS / FC_TEMPERATURE | 4096 / 0.0 | OpenAI / Anthropic 通用采样与输出长度覆盖 |
 
 ## 快速开始
 

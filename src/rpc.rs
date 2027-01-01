@@ -2,7 +2,7 @@ mod errors;
 use anyhow::{Context, Result, ensure};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use bytes::BytesMut;
-pub(crate) use errors::RemoteError;
+pub(crate) use errors::{RemoteError, clean_secrets, retry_after};
 use fast_context_mcp_rs::*;
 use prost::Message;
 use reqwest::{Client, Response};
@@ -104,8 +104,8 @@ async fn unary(path: &str, bytes: Vec<u8>, gzip: bool) -> Result<Response> {
         match r.body(payload.clone()).send().await {
             Ok(response) => {
                 let status = response.status().as_u16();
-                let long_wait = status == 429
-                    && errors::retry_after(&response).is_some_and(|s| s > 5);
+                let long_wait =
+                    status == 429 && errors::retry_after(&response).is_some_and(|s| s > 5);
                 if !should_retry_status(status) || long_wait || attempt == 2 {
                     return Ok(response);
                 }

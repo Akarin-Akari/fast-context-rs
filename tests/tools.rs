@@ -145,7 +145,11 @@ async fn scoped_exclusions_and_compaction() {
         .unwrap()
         .with_exclusions(&["private".into()]);
     let map = t.repo_map_with_stats(2, &[]).unwrap();
-    assert!(map.text.contains("src/main/java/com/example"), "{}", map.text);
+    assert!(
+        map.text.contains("src/main/java/com/example"),
+        "{}",
+        map.text
+    );
     assert!(!map.text.contains("private"), "{}", map.text);
     assert!(
         map.text.contains("node_modules/ (omitted)") && !map.text.contains("pkg"),
@@ -156,12 +160,12 @@ async fn scoped_exclusions_and_compaction() {
     let stamp = t.fingerprint();
     fs::write(root.join("private/Demo.java"), "changed needle").unwrap();
     assert_eq!(stamp, t.fingerprint());
-        for kind in ["glob", "rg"] {
-            let s=t.execute(json!({"type":kind,"path":"/codebase","pattern":if kind=="glob" {"**/*.java"} else {"needle"}})).await;
-            assert!(!s.contains("private"), "{s}");
-            assert!(s.contains("com/example/Demo.java"), "{s}");
-            assert_eq!(s.matches("Demo.java").count(), 3, "{s}");
-        }
+    for kind in ["glob", "rg"] {
+        let s=t.execute(json!({"type":kind,"path":"/codebase","pattern":if kind=="glob" {"**/*.java"} else {"needle"}})).await;
+        assert!(!s.contains("private"), "{s}");
+        assert!(s.contains("com/example/Demo.java"), "{s}");
+        assert_eq!(s.matches("Demo.java").count(), 3, "{s}");
+    }
     assert!(t.answer_path("/codebase/private/Demo.java").is_none());
 }
 #[test]
@@ -225,7 +229,10 @@ async fn gitignore_drives_omission_and_include_generated_bypasses_it() {
     let rg_out = included
         .execute(json!({"type":"rg","pattern":"dep_token","path":"/codebase"}))
         .await;
-    assert!(rg_out.contains("/codebase/node_modules/pkg/index.js:1:dep_token"), "{rg_out}");
+    assert!(
+        rg_out.contains("/codebase/node_modules/pkg/index.js:1:dep_token"),
+        "{rg_out}"
+    );
 }
 
 #[cfg(unix)]
@@ -234,7 +241,11 @@ async fn in_repo_symlink_is_traversed_without_looping() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
     fs::create_dir_all(root.join("packages/ui/src")).unwrap();
-    fs::write(root.join("packages/ui/src/Button.tsx"), "export const Button = 1;").unwrap();
+    fs::write(
+        root.join("packages/ui/src/Button.tsx"),
+        "export const Button = 1;",
+    )
+    .unwrap();
     fs::create_dir_all(root.join("apps/web")).unwrap();
     std::os::unix::fs::symlink(root.join("packages/ui"), root.join("apps/web/ui_link")).unwrap();
     std::os::unix::fs::symlink(root.join("apps/web"), root.join("packages/ui/loop_back")).unwrap();
